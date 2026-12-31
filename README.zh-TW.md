@@ -29,6 +29,17 @@ AI coding agent 一次改動數十個檔案時，逐行審 PR 很花時間，而
 5. **支援巢狀 monorepo 的生態系 adapter**：自動往下掃描最多 2 層子目錄偵測 Swift/iOS、Kotlin/Android、TS/JS、Python 與 Rust 專案（會跳過 `Pods`、`DerivedData`、`node_modules`、`build`、`target`）。加 `--run-checks` 可在各自子目錄執行原生 lint，也能列出對應的 diff 突變測試指令。
 6. **四種輸出格式**：`terminal`（給人快速掃過）、`markdown`（含 Mermaid 風險圖，可直接貼到 PR 留言）、`json`（給 CI 或腳本串接），以及 `agent`（壓縮後的回饋文字，適合丟回 Claude Code × Codex 迴圈）。
 
+## 它不能做到什麼
+
+回傳 `proceed` 或 `0 findings` 只代表沒有命中 `reviewgate` 的規則，不代表程式碼沒有問題：
+
+- **不能驗證商業邏輯或執行期正確性**：它看不出改動有沒有符合產品需求，也抓不到隱蔽的邏輯 bug。
+- **不能取代測試、覆蓋率或突變測試**：它不會編譯專案、不會跑測試套件，也不會量測實際執行到的行覆蓋率；`reviewgate adapters` 只會列出建議執行的工具指令。
+- **不會自動改 code，也不會呼叫 LLM**：全程離線執行、不用 API key；若要啟動第二個審查模型（如 Claude Code × Codex），需要由你或 agent 端另外觸發。
+- **抓不到語意層級的「假測試」或跨檔案重複實作**：像 `assertTrue(true)` 這類沒有驗證力的 assertion 仍會被算成一個 assertion；在別的檔案重複寫了類似 helper 也不在目前的單檔 diff 檢查範圍內。
+- **不保證零誤報或零漏報**：底層是靜態 `tree-sitter` AST 與規則檢查，不是完整的編譯器或型別檢查器，遇到動態派發、複雜宏、自訂錯誤處理 wrapper 或少見的測試 API 時可能漏抓或需要以 `reviewgate:allow` 標註例外。
+- **不會在背景輪詢**：只在手動執行、透過 `/reviewgate` 觸發，或掛進 git hook / CI 時跑一次。
+
 ## 怎麼做到的
 
 ```mermaid

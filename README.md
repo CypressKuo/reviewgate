@@ -29,6 +29,17 @@ When AI coding agents touch dozens of files in a PR, reviewing everything line b
 5. **Monorepo-Aware Ecosystem Adapters** — detects Swift/iOS, Kotlin/Android, TS/JS, Python, and Rust projects up to 2 directories deep (skipping `Pods`, `DerivedData`, `node_modules`, `build`, `target`), optionally runs native lint checks in each project's directory (`--run-checks`), and surfaces recommended diff-scoped mutation testing commands.
 6. **Four Output Formats** — `terminal` (30-second human triage), `markdown` (PR comment with Mermaid risk graph), `json` (CI/tooling packet), and `agent` (compact feedback prompt for Claude Code × Codex loops).
 
+## What It Does Not Do
+
+A `proceed` verdict or `0 findings` only means none of `reviewgate`'s rules triggered—it is **not** a blanket stamp of approval:
+
+- **Does not verify business logic or runtime correctness** — it cannot tell whether an algorithm matches product requirements or whether a change introduces a subtle logic bug.
+- **Does not replace tests, coverage, or mutation testing** — it does not compile your app, run your test suite, or measure executed line coverage (`reviewgate adapters` only suggests the right tools to run).
+- **Does not auto-fix code or invoke LLMs** — it stays offline with zero API keys; running a second reviewer model (e.g. Claude Code × Codex) happens outside the binary.
+- **Does not catch semantic "weak tests" or cross-file duplication** — a test that always passes (e.g. `assertTrue(true)`) still counts as an assertion, and a helper re-implemented in another file is outside its single-file diff scope.
+- **Does not guarantee zero false positives or zero misses** — it uses static `tree-sitter` AST patterns rather than a full compiler or type checker, so dynamic dispatch, macros, custom test wrappers, and unusual framework APIs may slip past it.
+- **Does not poll in the background** — it only runs when invoked manually, through `/reviewgate`, or from a git hook / CI event.
+
 ## How It Works
 
 ```mermaid
