@@ -1,0 +1,25 @@
+[package]
+name = "reviewgate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bounded, anti-divergence review gate CLI for AI coding agents across iOS, Android, TS/JS, Python, and Rust"
+
+[[bin]]
+name = "reviewgate"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+reviewgate-core = { path = "../core" }
+serde_json = "1"
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"
