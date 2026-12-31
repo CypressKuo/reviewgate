@@ -51,6 +51,7 @@ const DEFAULT_HIGH_RISK_GLOBS: &[&str] = &[
     "**/*schema*",
     "**/Info.plist",
     "**/*.entitlements",
+    "**/*.pbxproj",
     "**/AndroidManifest.xml",
     "**/build.gradle",
     "**/build.gradle.kts",
@@ -68,6 +69,15 @@ const DEFAULT_HIGH_RISK_GLOBS: &[&str] = &[
 
 const DEFAULT_LOW_RISK_GLOBS: &[&str] = &[
     "**/*.md",
+    "**/*.png",
+    "**/*.jpg",
+    "**/*.jpeg",
+    "**/*.webp",
+    "**/*.gif",
+    "**/*.svg",
+    "**/*.mp4",
+    "**/*.mov",
+    "**/*.pdf",
     "docs/**",
     "tests/**",
     "**/__tests__/**",
