@@ -37,7 +37,7 @@ AI coding agent 一次改動數十個檔案時，逐行審 PR 很花時間，而
 - **不能取代測試、覆蓋率或突變測試**：它不會編譯專案、不會跑測試套件，也不會量測實際執行到的行覆蓋率；`reviewgate adapters` 只會列出建議執行的工具指令。
 - **不會自動改 code，也不會呼叫 LLM**：全程離線執行、不用 API key；若要啟動第二個審查模型（如 Claude Code × Codex），需要由你或 agent 端另外觸發。
 - **抓不到語意層級的「假測試」或跨檔案重複實作**：像 `assertTrue(true)` 這類沒有驗證力的 assertion 仍會被算成一個 assertion；在別的檔案重複寫了類似 helper 也不在目前的單檔 diff 檢查範圍內。
-- **不保證零誤報或零漏報**：底層是靜態 `tree-sitter` AST 與規則檢查，不是完整的編譯器或型別檢查器，遇到動態派發、複雜宏、自訂錯誤處理 wrapper 或少見的測試 API 時可能漏抓或需要以 `reviewgate:allow` 標註例外。
+- **不保證零誤報或零漏報**：底層是靜態 `tree-sitter` AST 與規則檢查，不是完整的編譯器或型別檢查器，遇到動態派發、複雜巨集、自訂錯誤處理 wrapper 或少見的測試 API 時可能漏抓或需要以 `reviewgate:allow` 標註例外。
 - **不會在背景輪詢**：只在手動執行、透過 `/reviewgate` 觸發，或掛進 git hook / CI 時跑一次。
 
 ## 怎麼做到的
