@@ -95,7 +95,14 @@ pub fn evaluate(
     }
 
     let files = triage_files(&diff.files, &scope_cfg, &config.risk)?;
-    let findings = collect_findings(repo_root, &diff.files, base_ref, &config.shortcuts)?;
+    let findings = collect_findings(
+        repo_root,
+        &diff.files,
+        base_ref,
+        opts.staged,
+        opts.diff_file.is_some(),
+        &config.shortcuts,
+    )?;
     let check_results = if opts.run_checks {
         run_adapter_lints(repo_root, &adapters)
     } else {
@@ -180,6 +187,8 @@ fn collect_findings(
     repo_root: &Path,
     files: &[FileDiff],
     base_ref: &str,
+    staged: bool,
+    from_diff_file: bool,
     cfg: &crate::config::ShortcutsConfig,
 ) -> Result<Vec<Finding>, ShortcutError> {
     let mut ast_findings = Vec::new();
@@ -190,20 +199,15 @@ fn collect_findings(
         if file.status == FileStatus::Deleted || detect_language(&file.path) == Language::Other {
             continue;
         }
-        let full_path = repo_root.join(&file.path);
-        let Ok(after_source) = std::fs::read_to_string(&full_path) else {
+        let after_source = if staged && !from_diff_file {
+            read_git_show(repo_root, ":0", &file.path)
+                .or_else(|| std::fs::read_to_string(repo_root.join(&file.path)).ok())
+        } else {
+            std::fs::read_to_string(repo_root.join(&file.path)).ok()
+        };
+        let Some(after_source) = after_source else {
             continue;
         };
-
-        if let Some((code_only, no_strings)) = ast::mask_source(&file.path, &after_source) {
-            masks_by_file.insert(
-                file.path.clone(),
-                (
-                    code_only.lines().map(str::to_string).collect(),
-                    no_strings.lines().map(str::to_string).collect(),
-                ),
-            );
-        }
 
         // Only spawn `git show` when lines were actually removed (otherwise assertions cannot drop).
         let before_source = if file.status == FileStatus::Added || file.removed_count == 0 {
@@ -214,13 +218,22 @@ fn collect_findings(
         };
 
         let added_lines: BTreeSet<usize> = file.added_lines.iter().map(|a| a.line).collect();
-        ast_findings.extend(ast::analyze_source(
+        if let Some(inspection) = ast::inspect_source(
             &file.path,
             &after_source,
             before_source.as_deref(),
             &added_lines,
             cfg,
-        ));
+        ) {
+            masks_by_file.insert(
+                file.path.clone(),
+                (
+                    inspection.code_only.lines().map(str::to_string).collect(),
+                    inspection.no_strings.lines().map(str::to_string).collect(),
+                ),
+            );
+            ast_findings.extend(inspection.findings);
+        }
     }
 
     let mut findings = scan_shortcuts_with_masks(files, cfg, |file, line_no| {

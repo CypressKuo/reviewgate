@@ -140,3 +140,59 @@ index 3333333..4444444 100644
 
     Ok(())
 }
+
+#[test]
+fn staged_mode_inspects_git_index_blob_not_unstaged_worktree()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = tempfile::tempdir()?;
+    let run_git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+        let status = std::process::Command::new("git")
+            .current_dir(tmp.path())
+            .args(args)
+            .status()?;
+        assert!(status.success(), "git {args:?} failed");
+        Ok(())
+    };
+
+    run_git(&["init", "-b", "main"])?;
+    run_git(&["config", "user.email", "test@example.com"])?;
+    run_git(&["config", "user.name", "Test"])?;
+
+    let test_file = tmp.path().join("math_test.rs");
+    std::fs::write(
+        &test_file,
+        "#[test]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n    assert!(true);\n}\n",
+    )?;
+    run_git(&["add", "math_test.rs"])?;
+    run_git(&["commit", "-m", "init"])?;
+
+    // Stage a version with 1 assertion removed
+    std::fs::write(
+        &test_file,
+        "#[test]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n}\n",
+    )?;
+    run_git(&["add", "math_test.rs"])?;
+
+    // Restore the second assertion in the working tree ONLY (unstaged)
+    std::fs::write(
+        &test_file,
+        "#[test]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n    assert!(true);\n}\n",
+    )?;
+
+    let mut cmd = Command::cargo_bin("reviewgate")?;
+    cmd.args([
+        "--repo",
+        tmp.path().to_str().unwrap_or("."),
+        "check",
+        "--staged",
+        "--dry-run",
+        "--format",
+        "agent",
+    ]);
+    cmd.assert()
+        .success()
+        .stdout(predicate::str::contains("test/assertion-removed"))
+        .stdout(predicate::str::contains("adds: assertions 2 -> 1"));
+
+    Ok(())
+}
