@@ -6,7 +6,7 @@ use crate::diff::{
     read_git_show,
 };
 use crate::report::{GateReport, Verdict};
-use crate::shortcuts::{Finding, ShortcutError, scan_shortcuts};
+use crate::shortcuts::{Finding, Language, ShortcutError, detect_language, scan_shortcuts};
 use crate::state::{GateState, RoundRecord, StateError};
 use crate::triage::{Scope, TriageError, triage_files};
 use std::collections::{BTreeSet, HashSet};
@@ -179,7 +179,7 @@ fn collect_findings(
     let mut non_code_by_file = std::collections::HashMap::new();
 
     for file in files {
-        if file.status == FileStatus::Deleted {
+        if file.status == FileStatus::Deleted || detect_language(&file.path) == Language::Other {
             continue;
         }
         let full_path = repo_root.join(&file.path);
@@ -192,7 +192,8 @@ fn collect_findings(
             non_code_by_file.insert(file.path.clone(), non_code);
         }
 
-        let before_source = if file.status == FileStatus::Added {
+        // Only spawn `git show` when lines were actually removed (otherwise assertions cannot drop).
+        let before_source = if file.status == FileStatus::Added || file.removed_count == 0 {
             None
         } else {
             let old_path = file.old_path.as_deref().unwrap_or(file.path.as_str());

@@ -66,7 +66,9 @@ pub fn read_git_diff(
         .arg("diff")
         .arg("--unified=0")
         .arg("--no-color")
-        .arg("--no-ext-diff");
+        .arg("--no-ext-diff")
+        .arg("--no-textconv")
+        .arg("--no-renames");
 
     if staged {
         cmd.arg("--cached");
