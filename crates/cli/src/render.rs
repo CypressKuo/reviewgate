@@ -75,7 +75,10 @@ pub fn render_terminal(report: &GateReport, show_all: bool) -> String {
     }
 
     if !report.findings.is_empty() {
-        out.push_str(&format!("\nShortcut findings ({})\n", report.findings.len()));
+        out.push_str(&format!(
+            "\nShortcut findings ({})\n",
+            report.findings.len()
+        ));
         for finding in &report.findings {
             let sev = match finding.severity {
                 Severity::Error => "ERR ",
@@ -178,7 +181,9 @@ pub fn render_agent(report: &GateReport) -> String {
             out.push_str(&format!("- {p}\n"));
         }
         if omitted_assets > 0 {
-            out.push_str(&format!("- ({omitted_assets} media/asset file(s) omitted)\n"));
+            out.push_str(&format!(
+                "- ({omitted_assets} media/asset file(s) omitted)\n"
+            ));
         }
     }
 
@@ -199,7 +204,11 @@ pub fn render_agent(report: &GateReport) -> String {
         }
     }
 
-    for check in report.check_results.iter().filter(|c| !c.passed && !c.skipped) {
+    for check in report
+        .check_results
+        .iter()
+        .filter(|c| !c.passed && !c.skipped)
+    {
         out.push_str(&format!(
             "FAILED_CHECK {}: {}\n",
             check.adapter, check.command
@@ -294,9 +303,5 @@ fn is_asset_path(path: &str) -> bool {
 }
 
 fn short_hash(hash: &str) -> &str {
-    if hash.len() > 12 {
-        &hash[..12]
-    } else {
-        hash
-    }
+    if hash.len() > 12 { &hash[..12] } else { hash }
 }

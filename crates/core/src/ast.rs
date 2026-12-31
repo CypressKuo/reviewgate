@@ -58,17 +58,27 @@ pub fn analyze_source(
     // 1. Multi-line empty or comment-only catch/except blocks intersecting added lines
     if !is_ignored("err/swallowed") {
         let mut catch_nodes = Vec::new();
-        collect_empty_catches(after_tree.root_node(), lang, after_source.as_bytes(), &mut catch_nodes);
+        collect_empty_catches(
+            after_tree.root_node(),
+            lang,
+            after_source.as_bytes(),
+            &mut catch_nodes,
+        );
 
         for node in catch_nodes {
             let start_line = node.start_position().row + 1;
             let end_line = node.end_position().row + 1;
             let touches_diff = added_lines.is_empty()
-                || added_lines.iter().any(|&l| l >= start_line && l <= end_line);
+                || added_lines
+                    .iter()
+                    .any(|&l| l >= start_line && l <= end_line);
             if !touches_diff {
                 continue;
             }
-            let current_line = source_lines.get(start_line.saturating_sub(1)).copied().unwrap_or("");
+            let current_line = source_lines
+                .get(start_line.saturating_sub(1))
+                .copied()
+                .unwrap_or("");
             let prev_line = start_line
                 .checked_sub(2)
                 .and_then(|idx| source_lines.get(idx).copied());
@@ -90,16 +100,25 @@ pub fn analyze_source(
     // 2. TS/JS `throw new Error("Not implemented...")` stub detection on real AST nodes
     if lang == Language::TypeScript && !is_ignored("stub/unimplemented") {
         let mut stubs = Vec::new();
-        collect_ts_not_implemented_throws(after_tree.root_node(), after_source.as_bytes(), &mut stubs);
+        collect_ts_not_implemented_throws(
+            after_tree.root_node(),
+            after_source.as_bytes(),
+            &mut stubs,
+        );
         for node in stubs {
             let start_line = node.start_position().row + 1;
             let end_line = node.end_position().row + 1;
             let touches_diff = added_lines.is_empty()
-                || added_lines.iter().any(|&l| l >= start_line && l <= end_line);
+                || added_lines
+                    .iter()
+                    .any(|&l| l >= start_line && l <= end_line);
             if !touches_diff {
                 continue;
             }
-            let current_line = source_lines.get(start_line.saturating_sub(1)).copied().unwrap_or("");
+            let current_line = source_lines
+                .get(start_line.saturating_sub(1))
+                .copied()
+                .unwrap_or("");
             let prev_line = start_line
                 .checked_sub(2)
                 .and_then(|idx| source_lines.get(idx).copied());
@@ -221,12 +240,7 @@ fn collect_ts_not_implemented_throws<'a>(node: Node<'a>, src: &[u8], out: &mut V
     }
 }
 
-fn collect_empty_catches<'a>(
-    node: Node<'a>,
-    lang: Language,
-    src: &[u8],
-    out: &mut Vec<Node<'a>>,
-) {
+fn collect_empty_catches<'a>(node: Node<'a>, lang: Language, src: &[u8], out: &mut Vec<Node<'a>>) {
     let kind = node.kind();
     match lang {
         Language::TypeScript => {
@@ -353,7 +367,12 @@ fn walk_assertions(node: Node<'_>, lang: Language, src: &[u8], count: &mut usize
                     .unwrap_or("");
                 matches!(
                     name,
-                    "assert" | "assert_eq" | "assert_ne" | "debug_assert" | "debug_assert_eq" | "debug_assert_ne"
+                    "assert"
+                        | "assert_eq"
+                        | "assert_ne"
+                        | "debug_assert"
+                        | "debug_assert_eq"
+                        | "debug_assert_ne"
                 )
             } else {
                 false

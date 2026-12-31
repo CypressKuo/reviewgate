@@ -123,11 +123,7 @@ index 3333333..4444444 100644
 
     // Adapters detects iOS
     let mut cmd_adapters = Command::cargo_bin("reviewgate")?;
-    cmd_adapters.args([
-        "--repo",
-        tmp.path().to_str().unwrap_or("."),
-        "adapters",
-    ]);
+    cmd_adapters.args(["--repo", tmp.path().to_str().unwrap_or("."), "adapters"]);
     cmd_adapters
         .assert()
         .success()

@@ -102,8 +102,14 @@ pub fn evaluate(
         Vec::new()
     };
 
-    let out_of_scope_count = files.iter().filter(|f| f.scope == Scope::OutOfScope).count();
-    let failed_checks = check_results.iter().filter(|c| !c.passed && !c.skipped).count();
+    let out_of_scope_count = files
+        .iter()
+        .filter(|f| f.scope == Scope::OutOfScope)
+        .count();
+    let failed_checks = check_results
+        .iter()
+        .filter(|c| !c.passed && !c.skipped)
+        .count();
 
     let next_round = state.round.saturating_add(1);
     let fail_oos = config.fail_on_out_of_scope || opts.strict;
@@ -235,11 +241,7 @@ fn collect_findings(
 }
 
 fn short_hash(hash: &str) -> &str {
-    if hash.len() > 12 {
-        &hash[..12]
-    } else {
-        hash
-    }
+    if hash.len() > 12 { &hash[..12] } else { hash }
 }
 
 #[cfg(test)]

@@ -63,7 +63,12 @@ pub fn detect_language(path: &str) -> Language {
     }
 }
 
-pub fn is_allowed_with_reason(lang: Language, rule_id: &str, current: &str, prev: Option<&str>) -> bool {
+pub fn is_allowed_with_reason(
+    lang: Language,
+    rule_id: &str,
+    current: &str,
+    prev: Option<&str>,
+) -> bool {
     let check_line = |line: &str| {
         let Some(idx) = line.find("reviewgate:allow ") else {
             return false;
@@ -110,10 +115,12 @@ where
         })?;
         builder.add(glob);
     }
-    let ignore_set: GlobSet = builder.build().map_err(|source| ShortcutError::InvalidGlob {
-        pattern: "<combined>".to_string(),
-        source,
-    })?;
+    let ignore_set: GlobSet = builder
+        .build()
+        .map_err(|source| ShortcutError::InvalidGlob {
+            pattern: "<combined>".to_string(),
+            source,
+        })?;
 
     let mut findings = Vec::new();
 
@@ -136,14 +143,8 @@ where
                 .map(|a| a.content.as_str());
 
             let masks = get_masks(file, added.line);
-            let code_line = masks
-                .as_ref()
-                .map(|(c, _)| c.as_str())
-                .unwrap_or(raw_line);
-            let no_str_line = masks
-                .as_ref()
-                .map(|(_, s)| s.as_str())
-                .unwrap_or(raw_line);
+            let code_line = masks.as_ref().map(|(c, _)| c.as_str()).unwrap_or(raw_line);
+            let no_str_line = masks.as_ref().map(|(_, s)| s.as_str()).unwrap_or(raw_line);
             let code_trimmed = code_line.trim();
             let no_str_trimmed = no_str_line.trim();
             let raw_trimmed = raw_line.trim();
@@ -275,9 +276,12 @@ fn is_swallowed_error(lang: Language, t: &str, prev: Option<&str>) -> bool {
     match lang {
         Language::TypeScript | Language::Kotlin | Language::Swift => {
             let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-            compact.contains("catch{}") || compact.contains("catch(e){}") || compact.contains("catch(_){}")
+            compact.contains("catch{}")
+                || compact.contains("catch(e){}")
+                || compact.contains("catch(_){}")
                 || compact.contains("catch(err){}")
-                || (compact.contains("catch(_:Exception){}") || compact.contains("catch(e:Exception){}"))
+                || (compact.contains("catch(_:Exception){}")
+                    || compact.contains("catch(e:Exception){}"))
         }
         Language::Python => {
             if t == "pass" {
@@ -300,7 +304,10 @@ fn is_stub_added(lang: Language, t: &str) -> bool {
     match lang {
         Language::Swift => t.contains("fatalError("),
         Language::Kotlin => t.contains("TODO("),
-        Language::TypeScript => t.contains("throw new Error(\"Not implemented") || t.contains("throw new Error('Not implemented"),
+        Language::TypeScript => {
+            t.contains("throw new Error(\"Not implemented")
+                || t.contains("throw new Error('Not implemented")
+        }
         Language::Python => t.contains("raise NotImplementedError"),
         Language::Rust => t.contains("todo!(") || t.contains("unimplemented!("),
         Language::Other => false,
@@ -385,13 +392,41 @@ mod tests {
         ];
 
         let findings = scan_shortcuts(&diffs, &ShortcutsConfig::default())?;
-        assert!(findings.iter().any(|f| f.path.ends_with("Auth.swift") && f.rule_id == "type/escape-hatch"));
-        assert!(findings.iter().any(|f| f.path.ends_with("Auth.swift") && f.rule_id == "test/skipped"));
-        assert!(findings.iter().any(|f| f.path.ends_with("Auth.swift") && f.rule_id == "stub/unimplemented"));
-        assert!(findings.iter().any(|f| f.path.ends_with("Login.kt") && f.rule_id == "lint/suppression"));
-        assert!(findings.iter().any(|f| f.path.ends_with("pay.ts") && f.rule_id == "err/swallowed"));
-        assert!(findings.iter().any(|f| f.path.ends_with("service.py") && f.rule_id == "err/swallowed"));
-        assert!(findings.iter().any(|f| f.path.ends_with("lib.rs") && f.rule_id == "stub/unimplemented"));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.path.ends_with("Auth.swift") && f.rule_id == "type/escape-hatch")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.path.ends_with("Auth.swift") && f.rule_id == "test/skipped")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.path.ends_with("Auth.swift") && f.rule_id == "stub/unimplemented")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.path.ends_with("Login.kt") && f.rule_id == "lint/suppression")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.path.ends_with("pay.ts") && f.rule_id == "err/swallowed")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.path.ends_with("service.py") && f.rule_id == "err/swallowed")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.path.ends_with("lib.rs") && f.rule_id == "stub/unimplemented")
+        );
         assert_eq!(findings.len(), 17);
         Ok(())
     }

@@ -191,7 +191,12 @@ pub fn run_adapter_lints(repo_root: &Path, adapters: &[EcosystemAdapter]) -> Vec
     results
 }
 
-fn collect_subdirs(dir: &Path, rel_prefix: &str, remaining_depth: usize, out: &mut Vec<(String, PathBuf)>) {
+fn collect_subdirs(
+    dir: &Path,
+    rel_prefix: &str,
+    remaining_depth: usize,
+    out: &mut Vec<(String, PathBuf)>,
+) {
     if remaining_depth == 0 {
         return;
     }
