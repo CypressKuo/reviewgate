@@ -1,0 +1,328 @@
+use crate::adapters::{detect_adapters, run_adapter_lints};
+use crate::ast;
+use crate::config::Config;
+use crate::diff::{
+    DiffError, FileDiff, FileStatus, parse_unified_diff, read_diff_file, read_git_diff,
+    read_git_show,
+};
+use crate::report::{GateReport, Verdict};
+use crate::shortcuts::{Finding, ShortcutError, scan_shortcuts};
+use crate::state::{GateState, RoundRecord, StateError};
+use crate::triage::{Scope, TriageError, triage_files};
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum GateError {
+    #[error(transparent)]
+    Diff(#[from] DiffError),
+    #[error(transparent)]
+    State(#[from] StateError),
+    #[error(transparent)]
+    Triage(#[from] TriageError),
+    #[error(transparent)]
+    Shortcut(#[from] ShortcutError),
+}
+
+#[derive(Debug, Default)]
+pub struct EvaluateOptions {
+    pub base: Option<String>,
+    pub staged: bool,
+    pub diff_file: Option<PathBuf>,
+    pub scope_override: Vec<String>,
+    pub force: bool,
+    pub dry_run: bool,
+    pub run_checks: bool,
+    pub strict: bool,
+}
+
+pub fn evaluate(
+    repo_root: &Path,
+    config: &Config,
+    opts: &EvaluateOptions,
+) -> Result<GateReport, GateError> {
+    let raw_diff = match &opts.diff_file {
+        Some(path) => read_diff_file(path)?,
+        None => read_git_diff(repo_root, opts.base.as_deref(), opts.staged)?,
+    };
+
+    let diff = parse_unified_diff(&raw_diff);
+    let mut state = GateState::load(repo_root)?;
+    let base_ref = opts.base.as_deref().unwrap_or("HEAD");
+    let adapters = detect_adapters(repo_root, &config.adapters, base_ref);
+
+    if diff.is_empty() {
+        return Ok(GateReport {
+            verdict: Verdict::Skip,
+            summary: "No diff changes detected.".to_string(),
+            diff_hash: diff.hash,
+            round: state.round,
+            max_rounds: config.max_rounds,
+            total_added: 0,
+            total_removed: 0,
+            files: Vec::new(),
+            findings: Vec::new(),
+            adapters,
+            check_results: Vec::new(),
+        });
+    }
+
+    if !opts.force && state.last_diff_hash.as_deref() == Some(diff.hash.as_str()) {
+        return Ok(GateReport {
+            verdict: Verdict::Skip,
+            summary: format!(
+                "Diff hash unchanged ({}) — skipping duplicate review round.",
+                short_hash(&diff.hash)
+            ),
+            diff_hash: diff.hash,
+            round: state.round,
+            max_rounds: config.max_rounds,
+            total_added: diff.total_added,
+            total_removed: diff.total_removed,
+            files: Vec::new(),
+            findings: Vec::new(),
+            adapters,
+            check_results: Vec::new(),
+        });
+    }
+
+    let mut scope_cfg = config.scope.clone();
+    if !opts.scope_override.is_empty() {
+        scope_cfg.include = opts.scope_override.clone();
+    }
+
+    let files = triage_files(&diff.files, &scope_cfg, &config.risk)?;
+    let findings = collect_findings(repo_root, &diff.files, base_ref, &config.shortcuts)?;
+    let check_results = if opts.run_checks {
+        run_adapter_lints(repo_root, &adapters)
+    } else {
+        Vec::new()
+    };
+
+    let out_of_scope_count = files.iter().filter(|f| f.scope == Scope::OutOfScope).count();
+    let failed_checks = check_results.iter().filter(|c| !c.passed && !c.skipped).count();
+
+    let next_round = state.round.saturating_add(1);
+    let fail_oos = config.fail_on_out_of_scope || opts.strict;
+    let fail_shortcuts = config.fail_on_shortcuts || opts.strict;
+
+    let (verdict, summary) = if next_round > config.max_rounds {
+        (
+            Verdict::HumanHandoff,
+            format!(
+                "Round limit reached ({next_round}/{}) — stopping automated loop and handing off to human review.",
+                config.max_rounds
+            ),
+        )
+    } else if (fail_oos && out_of_scope_count > 0)
+        || (fail_shortcuts && !findings.is_empty())
+        || failed_checks > 0
+    {
+        (
+            Verdict::Blocked,
+            format!(
+                "Blocked on round {next_round}/{}: {out_of_scope_count} out-of-scope, {} shortcut finding(s), {failed_checks} failed check(s).",
+                config.max_rounds,
+                findings.len()
+            ),
+        )
+    } else {
+        (
+            Verdict::Proceed,
+            format!(
+                "Proceed to bounded cross-review (round {next_round}/{}) — {} file(s), {} shortcut finding(s), {out_of_scope_count} out-of-scope.",
+                config.max_rounds,
+                files.len(),
+                findings.len()
+            ),
+        )
+    };
+
+    if !opts.dry_run {
+        state.last_diff_hash = Some(diff.hash.clone());
+        state.round = next_round;
+        state.history.push(RoundRecord {
+            round: next_round,
+            diff_hash: diff.hash.clone(),
+            file_count: files.len(),
+            shortcut_count: findings.len(),
+            out_of_scope_count,
+            verdict: verdict.as_str().to_string(),
+        });
+        state.save(repo_root)?;
+    }
+
+    Ok(GateReport {
+        verdict,
+        summary,
+        diff_hash: diff.hash,
+        round: next_round,
+        max_rounds: config.max_rounds,
+        total_added: diff.total_added,
+        total_removed: diff.total_removed,
+        files,
+        findings,
+        adapters,
+        check_results,
+    })
+}
+
+fn collect_findings(
+    repo_root: &Path,
+    files: &[FileDiff],
+    base_ref: &str,
+    cfg: &crate::config::ShortcutsConfig,
+) -> Result<Vec<Finding>, ShortcutError> {
+    let mut findings = scan_shortcuts(files, cfg)?;
+    let mut ast_findings = Vec::new();
+    let mut non_code_by_file = std::collections::HashMap::new();
+
+    for file in files {
+        if file.status == FileStatus::Deleted {
+            continue;
+        }
+        let full_path = repo_root.join(&file.path);
+        let Ok(after_source) = std::fs::read_to_string(&full_path) else {
+            continue;
+        };
+
+        let non_code = ast::non_code_lines(&file.path, &after_source);
+        if !non_code.is_empty() {
+            non_code_by_file.insert(file.path.clone(), non_code);
+        }
+
+        let before_source = if file.status == FileStatus::Added {
+            None
+        } else {
+            let old_path = file.old_path.as_deref().unwrap_or(file.path.as_str());
+            read_git_show(repo_root, base_ref, old_path)
+        };
+
+        let added_lines: BTreeSet<usize> = file.added_lines.iter().map(|a| a.line).collect();
+        ast_findings.extend(ast::analyze_source(
+            &file.path,
+            &after_source,
+            before_source.as_deref(),
+            &added_lines,
+            cfg,
+        ));
+    }
+
+    // Filter out line-scanner false positives that live strictly inside comments/string literals.
+    // Never filter `lint/suppression`, since suppressions intentionally live inside comments.
+    findings.retain(|f| {
+        if f.rule_id == "lint/suppression" {
+            return true;
+        }
+        !non_code_by_file
+            .get(&f.path)
+            .is_some_and(|lines| lines.contains(&f.line))
+    });
+
+    findings.extend(ast_findings);
+
+    let mut seen = HashSet::new();
+    findings.retain(|f| seen.insert((f.path.clone(), f.line, f.rule_id.clone())));
+    findings.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+
+    Ok(findings)
+}
+
+fn short_hash(hash: &str) -> &str {
+    if hash.len() > 12 {
+        &hash[..12]
+    } else {
+        hash
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dedups_identical_diff_and_enforces_round_cap() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let diff_file = tmp.path().join("pr.diff");
+        let diff1 = "\
+diff --git a/src/a.ts b/src/a.ts
+index 111..222 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,0 +1,1 @@
++export const a = 1;
+";
+        let diff2 = "\
+diff --git a/src/a.ts b/src/a.ts
+index 222..333 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,0 +1,1 @@
++export const a = 2;
+";
+        let diff3 = "\
+diff --git a/src/a.ts b/src/a.ts
+index 333..444 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,0 +1,1 @@
++export const a = 3;
+";
+        let config = Config {
+            max_rounds: 2,
+            ..Config::default()
+        };
+
+        std::fs::write(&diff_file, diff1)?;
+        let r1 = evaluate(
+            tmp.path(),
+            &config,
+            &EvaluateOptions {
+                diff_file: Some(diff_file.clone()),
+                ..EvaluateOptions::default()
+            },
+        )?;
+        assert_eq!(r1.verdict, Verdict::Proceed);
+        assert_eq!(r1.round, 1);
+
+        // Same diff again -> Skip (no round consumed)
+        let r1_dup = evaluate(
+            tmp.path(),
+            &config,
+            &EvaluateOptions {
+                diff_file: Some(diff_file.clone()),
+                ..EvaluateOptions::default()
+            },
+        )?;
+        assert_eq!(r1_dup.verdict, Verdict::Skip);
+        assert_eq!(r1_dup.round, 1);
+
+        // Round 2 -> Proceed
+        std::fs::write(&diff_file, diff2)?;
+        let r2 = evaluate(
+            tmp.path(),
+            &config,
+            &EvaluateOptions {
+                diff_file: Some(diff_file.clone()),
+                ..EvaluateOptions::default()
+            },
+        )?;
+        assert_eq!(r2.verdict, Verdict::Proceed);
+        assert_eq!(r2.round, 2);
+
+        // Round 3 -> HumanHandoff (exceeds max_rounds=2)
+        std::fs::write(&diff_file, diff3)?;
+        let r3 = evaluate(
+            tmp.path(),
+            &config,
+            &EvaluateOptions {
+                diff_file: Some(diff_file),
+                ..EvaluateOptions::default()
+            },
+        )?;
+        assert_eq!(r3.verdict, Verdict::HumanHandoff);
+        assert_eq!(r3.round, 3);
+        Ok(())
+    }
+}
