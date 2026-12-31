@@ -205,6 +205,11 @@ ln -s "$(pwd)/skills/reviewgate" ~/.claude/skills/reviewgate
 ln -s "$(pwd)/skills/reviewgate" ~/.gemini/config/skills/reviewgate
 ```
 
+使用提醒：
+
+- **事件觸發，不做背景輪詢**：`reviewgate` 不會在背景定時重跑，也不會陷入無限迴圈。直接輸入 `/reviewgate`（建議順便指定 `--scope` 與 `--base`，換新任務前記得跑 `reviewgate reset`），或掛到 git `pre-commit` hook、agent 的 Stop hook 與 CI 上。
+- **第二模型需明確指定**：`SKILL.md` 沒有綁死特定的第二模型 CLI。如果要做雙模型交叉審查（例如 Claude Code × Codex），提示時多說一句請 agent 呼叫第二個模型，它就會只把 `IN_SCOPE` diff 和 `reviewgate` 輸出丟過去。
+
 ## 限制與取捨
 
 - **`git diff` 加上 `--no-renames`**：為了在數百個二進位素材檔的 repo 上把 git 耗時壓低約 5.5 倍，改名檔案會顯示為刪除加新增，不影響 canonical diff hash 與規則檢查。

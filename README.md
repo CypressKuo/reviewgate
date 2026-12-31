@@ -203,6 +203,11 @@ ln -s "$(pwd)/skills/reviewgate" ~/.claude/skills/reviewgate
 ln -s "$(pwd)/skills/reviewgate" ~/.gemini/config/skills/reviewgate
 ```
 
+Practical notes:
+
+- **Event-driven, no polling**: `reviewgate` never runs in the background or loops indefinitely. Invoke `/reviewgate` (pass `--scope` and `--base` when known, and run `reviewgate reset` before a new task), or trigger it via a git `pre-commit` hook, agent Stop hook, or CI.
+- **Explicit second-model handoff**: `SKILL.md` does not hardcode a specific reviewer CLI. When you want a cross-review (e.g. Claude Code × Codex), ask the agent to invoke the second reviewer; it will pass only the `IN_SCOPE` diff and the `reviewgate` output packet.
+
 ## Limitations & Trade-offs
 
 - **`--no-renames` in `git diff`**: trades rename detection for a ~5.5× speedup on repos with hundreds of binary assets. Renamed files appear as delete + add while preserving canonical hashing and rule checks.
