@@ -3,7 +3,7 @@ use reviewgate_core::report::{GateReport, Verdict};
 use reviewgate_core::shortcuts::Severity;
 use reviewgate_core::triage::{Risk, Scope};
 
-pub fn render_terminal(report: &GateReport) -> String {
+pub fn render_terminal(report: &GateReport, show_all: bool) -> String {
     let mut out = String::new();
     let hash_short = short_hash(&report.diff_hash);
     let badge = match report.verdict {
@@ -28,7 +28,24 @@ pub fn render_terminal(report: &GateReport) -> String {
             report.total_removed,
             report.high_risk_count()
         ));
+
+        let mut shown_low_in_scope = 0usize;
+        let mut hidden_low_in_scope = 0usize;
+        let low_in_scope_total = report
+            .files
+            .iter()
+            .filter(|f| f.risk == Risk::Low && f.scope == Scope::InScope)
+            .count();
+        let collapse_low = !show_all && low_in_scope_total > 10;
+
         for f in &report.files {
+            if collapse_low && f.risk == Risk::Low && f.scope == Scope::InScope {
+                if shown_low_in_scope >= 5 || is_asset_path(&f.path) {
+                    hidden_low_in_scope += 1;
+                    continue;
+                }
+                shown_low_in_scope += 1;
+            }
             let risk = match f.risk {
                 Risk::High => "HIGH",
                 Risk::Medium => "MED ",
@@ -47,6 +64,12 @@ pub fn render_terminal(report: &GateReport) -> String {
             out.push_str(&format!(
                 "  [{risk}] [{scope}] {} (+{}/-{}){reason_suffix}\n",
                 f.path, f.added_count, f.removed_count
+            ));
+        }
+
+        if hidden_low_in_scope > 0 {
+            out.push_str(&format!(
+                "  ... and {hidden_low_in_scope} low-risk/asset file(s) omitted (pass --all to show)\n"
             ));
         }
     }
@@ -144,10 +167,18 @@ pub fn render_agent(report: &GateReport) -> String {
         .map(|f| f.path.as_str())
         .collect();
 
+    let mut omitted_assets = 0usize;
     if !in_scope.is_empty() {
         out.push_str("IN_SCOPE:\n");
         for p in in_scope {
+            if is_asset_path(p) {
+                omitted_assets += 1;
+                continue;
+            }
             out.push_str(&format!("- {p}\n"));
+        }
+        if omitted_assets > 0 {
+            out.push_str(&format!("- ({omitted_assets} media/asset file(s) omitted)\n"));
         }
     }
 
@@ -251,6 +282,15 @@ pub fn render_adapters(adapters: &[EcosystemAdapter]) -> String {
         out.push_str(&format!("  mutation: {}\n", a.recommended_mutation));
     }
     out
+}
+
+fn is_asset_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp4", ".mov", ".pdf",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
 }
 
 fn short_hash(hash: &str) -> &str {

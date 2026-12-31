@@ -67,6 +67,10 @@ enum Commands {
         /// Fail (exit 1) on out-of-scope changes or shortcut findings
         #[arg(long)]
         strict: bool,
+
+        /// Show all low-risk and media/asset files in terminal output
+        #[arg(long)]
+        all: bool,
     },
 
     /// Create a starter reviewgate.toml in the repository root
@@ -123,6 +127,7 @@ fn run() -> Result<u8> {
             dry_run,
             run_checks,
             strict,
+            all,
         } => {
             let config = Config::load(&cli.repo, cli.config.as_deref())?;
             let report = evaluate(
@@ -141,7 +146,7 @@ fn run() -> Result<u8> {
             )?;
 
             let output = match format {
-                OutputFormat::Terminal => render::render_terminal(&report),
+                OutputFormat::Terminal => render::render_terminal(&report, all),
                 OutputFormat::Markdown => render::render_markdown(&report),
                 OutputFormat::Agent => render::render_agent(&report),
                 OutputFormat::Json => {
