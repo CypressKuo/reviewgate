@@ -87,6 +87,17 @@ pub fn scan_shortcuts(
     files: &[FileDiff],
     cfg: &ShortcutsConfig,
 ) -> Result<Vec<Finding>, ShortcutError> {
+    scan_shortcuts_with_masks(files, cfg, |_, _| None)
+}
+
+pub fn scan_shortcuts_with_masks<'a, F>(
+    files: &'a [FileDiff],
+    cfg: &ShortcutsConfig,
+    mut get_masks: F,
+) -> Result<Vec<Finding>, ShortcutError>
+where
+    F: FnMut(&'a FileDiff, usize) -> Option<(String, String)>,
+{
     if !cfg.enabled {
         return Ok(Vec::new());
     }
@@ -118,15 +129,28 @@ pub fn scan_shortcuts(
         let is_ignored = |rule: &str| cfg.ignore_rules.iter().any(|r| r == rule);
 
         for (idx, added) in file.added_lines.iter().enumerate() {
-            let line = added.content.as_str();
-            let trimmed = line.trim();
-            let prev = idx
+            let raw_line = added.content.as_str();
+            let prev_raw = idx
                 .checked_sub(1)
                 .and_then(|i| file.added_lines.get(i))
                 .map(|a| a.content.as_str());
 
+            let masks = get_masks(file, added.line);
+            let code_line = masks
+                .as_ref()
+                .map(|(c, _)| c.as_str())
+                .unwrap_or(raw_line);
+            let no_str_line = masks
+                .as_ref()
+                .map(|(_, s)| s.as_str())
+                .unwrap_or(raw_line);
+            let code_trimmed = code_line.trim();
+            let no_str_trimmed = no_str_line.trim();
+            let raw_trimmed = raw_line.trim();
+
             let mut push = |rule_id: &str, severity: Severity, message: &str| {
-                if is_ignored(rule_id) || is_allowed_with_reason(lang, rule_id, line, prev) {
+                if is_ignored(rule_id) || is_allowed_with_reason(lang, rule_id, raw_line, prev_raw)
+                {
                     return;
                 }
                 findings.push(Finding {
@@ -134,13 +158,13 @@ pub fn scan_shortcuts(
                     severity,
                     path: file.path.clone(),
                     line: added.line,
-                    snippet: trimmed.chars().take(120).collect(),
+                    snippet: raw_trimmed.chars().take(120).collect(),
                     message: message.to_string(),
                 });
             };
 
-            // 1. Skipped / disabled tests
-            if is_skipped_test(lang, trimmed) {
+            // 1. Skipped / disabled tests (scan code_only so string literals do not false-positive)
+            if is_skipped_test(lang, code_trimmed) {
                 push(
                     "test/skipped",
                     Severity::Error,
@@ -148,8 +172,8 @@ pub fn scan_shortcuts(
                 );
             }
 
-            // 2. Linter / compiler suppressions
-            if is_lint_suppression(lang, trimmed) {
+            // 2. Linter / compiler suppressions (scan no_strings so comment directives stay visible)
+            if is_lint_suppression(lang, no_str_trimmed) {
                 push(
                     "lint/suppression",
                     Severity::Warning,
@@ -157,8 +181,8 @@ pub fn scan_shortcuts(
                 );
             }
 
-            // 3. Type escape hatches
-            if is_type_escape(lang, trimmed) {
+            // 3. Type escape hatches (code_only)
+            if is_type_escape(lang, code_trimmed) {
                 push(
                     "type/escape-hatch",
                     Severity::Warning,
@@ -166,8 +190,8 @@ pub fn scan_shortcuts(
                 );
             }
 
-            // 4. Swallowed errors (single line or consecutive catch/except + pass)
-            if is_swallowed_error(lang, trimmed, prev) {
+            // 4. Swallowed errors (single line fallback; AST handles multi-line)
+            if is_swallowed_error(lang, code_trimmed, prev_raw) {
                 push(
                     "err/swallowed",
                     Severity::Error,
@@ -175,8 +199,13 @@ pub fn scan_shortcuts(
                 );
             }
 
-            // 5. Unimplemented stubs
-            if is_stub_added(lang, trimmed) {
+            // 5. Unimplemented stubs (code_only; TS `new Error("Not implemented")` handled by AST when on disk)
+            let stub_target = if masks.is_none() && lang == Language::TypeScript {
+                raw_trimmed
+            } else {
+                code_trimmed
+            };
+            if is_stub_added(lang, stub_target) {
                 push(
                     "stub/unimplemented",
                     Severity::Warning,

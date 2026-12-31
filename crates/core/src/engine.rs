@@ -6,7 +6,9 @@ use crate::diff::{
     read_git_show,
 };
 use crate::report::{GateReport, Verdict};
-use crate::shortcuts::{Finding, Language, ShortcutError, detect_language, scan_shortcuts};
+use crate::shortcuts::{
+    Finding, Language, ShortcutError, detect_language, scan_shortcuts_with_masks,
+};
 use crate::state::{GateState, RoundRecord, StateError};
 use crate::triage::{Scope, TriageError, triage_files};
 use std::collections::{BTreeSet, HashSet};
@@ -174,9 +176,9 @@ fn collect_findings(
     base_ref: &str,
     cfg: &crate::config::ShortcutsConfig,
 ) -> Result<Vec<Finding>, ShortcutError> {
-    let mut findings = scan_shortcuts(files, cfg)?;
     let mut ast_findings = Vec::new();
-    let mut non_code_by_file = std::collections::HashMap::new();
+    let mut masks_by_file: std::collections::HashMap<String, (Vec<String>, Vec<String>)> =
+        std::collections::HashMap::new();
 
     for file in files {
         if file.status == FileStatus::Deleted || detect_language(&file.path) == Language::Other {
@@ -187,9 +189,14 @@ fn collect_findings(
             continue;
         };
 
-        let non_code = ast::non_code_lines(&file.path, &after_source);
-        if !non_code.is_empty() {
-            non_code_by_file.insert(file.path.clone(), non_code);
+        if let Some((code_only, no_strings)) = ast::mask_source(&file.path, &after_source) {
+            masks_by_file.insert(
+                file.path.clone(),
+                (
+                    code_only.lines().map(str::to_string).collect(),
+                    no_strings.lines().map(str::to_string).collect(),
+                ),
+            );
         }
 
         // Only spawn `git show` when lines were actually removed (otherwise assertions cannot drop).
@@ -210,16 +217,13 @@ fn collect_findings(
         ));
     }
 
-    // Filter out line-scanner false positives that live strictly inside comments/string literals.
-    // Never filter `lint/suppression`, since suppressions intentionally live inside comments.
-    findings.retain(|f| {
-        if f.rule_id == "lint/suppression" {
-            return true;
-        }
-        !non_code_by_file
-            .get(&f.path)
-            .is_some_and(|lines| lines.contains(&f.line))
-    });
+    let mut findings = scan_shortcuts_with_masks(files, cfg, |file, line_no| {
+        let (code_lines, no_str_lines) = masks_by_file.get(&file.path)?;
+        let idx = line_no.checked_sub(1)?;
+        let c = code_lines.get(idx)?.clone();
+        let s = no_str_lines.get(idx)?.clone();
+        Some((c, s))
+    })?;
 
     findings.extend(ast_findings);
 

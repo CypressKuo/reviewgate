@@ -87,7 +87,37 @@ pub fn analyze_source(
         }
     }
 
-    // 2. Before vs. After assertion count regression
+    // 2. TS/JS `throw new Error("Not implemented...")` stub detection on real AST nodes
+    if lang == Language::TypeScript && !is_ignored("stub/unimplemented") {
+        let mut stubs = Vec::new();
+        collect_ts_not_implemented_throws(after_tree.root_node(), after_source.as_bytes(), &mut stubs);
+        for node in stubs {
+            let start_line = node.start_position().row + 1;
+            let end_line = node.end_position().row + 1;
+            let touches_diff = added_lines.is_empty()
+                || added_lines.iter().any(|&l| l >= start_line && l <= end_line);
+            if !touches_diff {
+                continue;
+            }
+            let current_line = source_lines.get(start_line.saturating_sub(1)).copied().unwrap_or("");
+            let prev_line = start_line
+                .checked_sub(2)
+                .and_then(|idx| source_lines.get(idx).copied());
+            if is_allowed_with_reason(lang, "stub/unimplemented", current_line, prev_line) {
+                continue;
+            }
+            findings.push(Finding {
+                rule_id: "stub/unimplemented".to_string(),
+                severity: Severity::Warning,
+                path: path.to_string(),
+                line: start_line,
+                snippet: current_line.trim().chars().take(120).collect(),
+                message: "Unimplemented stub error thrown in diff".to_string(),
+            });
+        }
+    }
+
+    // 3. Before vs. After assertion count regression
     if !is_ignored("test/assertion-removed")
         && let Some(before_src) = before_source
         && let Some(before_tree) = parse(lang, path, before_src)
@@ -121,60 +151,73 @@ pub fn analyze_source(
     findings
 }
 
-/// Find whether a specific 1-indexed line falls strictly inside a comment or string literal.
-pub fn non_code_lines(path: &str, source: &str) -> BTreeSet<usize> {
-    let mut lines = BTreeSet::new();
+/// Produce masked copies of `source` with exact line numbers preserved:
+/// - `code_only`: both string literals and comments blanked with spaces
+/// - `no_strings`: only string literals blanked (comments preserved for suppression directives)
+pub fn mask_source(path: &str, source: &str) -> Option<(String, String)> {
     let lang = detect_language(path);
-    let Some(tree) = parse(lang, path, source) else {
-        return lines;
-    };
+    let tree = parse(lang, path, source)?;
 
-    let mut line_has_code = BTreeSet::new();
-    let mut line_has_comment_or_str = BTreeSet::new();
-    classify_lines(
-        tree.root_node(),
-        &mut line_has_code,
-        &mut line_has_comment_or_str,
-    );
+    let mut code_only = source.as_bytes().to_vec();
+    let mut no_strings = source.as_bytes().to_vec();
+    mask_node(tree.root_node(), &mut code_only, &mut no_strings);
 
-    for l in line_has_comment_or_str {
-        if !line_has_code.contains(&l) {
-            lines.insert(l);
-        }
-    }
-    lines
+    let code_only_str = String::from_utf8(code_only).ok()?;
+    let no_strings_str = String::from_utf8(no_strings).ok()?;
+    Some((code_only_str, no_strings_str))
 }
 
-fn classify_lines(node: Node<'_>, code_lines: &mut BTreeSet<usize>, non_code: &mut BTreeSet<usize>) {
-    let kind = node.kind();
-    let is_comment = kind.contains("comment");
-    let is_string = kind == "string"
-        || kind == "string_literal"
-        || kind == "line_string_literal"
-        || kind == "multiline_string_literal"
-        || kind == "template_string";
+fn is_string_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "string"
+            | "string_literal"
+            | "raw_string_literal"
+            | "char_literal"
+            | "line_string_literal"
+            | "multiline_string_literal"
+            | "template_string"
+    )
+}
 
-    if is_comment || is_string {
-        let start = node.start_position().row + 1;
-        let end = node.end_position().row + 1;
-        for row in start..=end {
-            non_code.insert(row);
+fn blank_range(buf: &mut [u8], start: usize, end: usize) {
+    let end = end.min(buf.len());
+    for byte in &mut buf[start.min(end)..end] {
+        if *byte != b'\n' {
+            *byte = b' ';
         }
+    }
+}
+
+fn mask_node(node: Node<'_>, code_only: &mut [u8], no_strings: &mut [u8]) {
+    let kind = node.kind();
+    if kind.contains("comment") {
+        blank_range(code_only, node.start_byte(), node.end_byte());
         return;
     }
-
-    if node.child_count() == 0 {
-        let start = node.start_position().row + 1;
-        let end = node.end_position().row + 1;
-        for row in start..=end {
-            code_lines.insert(row);
-        }
+    if is_string_kind(kind) {
+        blank_range(code_only, node.start_byte(), node.end_byte());
+        blank_range(no_strings, node.start_byte(), node.end_byte());
         return;
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        classify_lines(child, code_lines, non_code);
+        mask_node(child, code_only, no_strings);
+    }
+}
+
+fn collect_ts_not_implemented_throws<'a>(node: Node<'a>, src: &[u8], out: &mut Vec<Node<'a>>) {
+    if node.kind() == "throw_statement" {
+        let text = node.utf8_text(src).unwrap_or("").to_ascii_lowercase();
+        if text.contains("new error(") && text.contains("not implemented") {
+            out.push(node);
+            return;
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_ts_not_implemented_throws(child, src, out);
     }
 }
 
@@ -570,17 +613,17 @@ fn adds() {
     }
 
     #[test]
-    fn identifies_comment_and_string_only_lines() {
-        let ts_src = "\
-// const x = foo as any;
-const s = `
-todo!()
-`;
-const real = bar as any;
-";
-        let non_code = non_code_lines("web/a.ts", ts_src);
-        assert!(non_code.contains(&1));
-        assert!(non_code.contains(&3));
-        assert!(!non_code.contains(&5));
+    fn masks_inline_strings_and_comments_without_shifting_lines() {
+        let rs_src = "let pat = \"#[ignore]\";\n#[ignore]\n// #[allow(dead_code)]\n";
+        let Some((code_only, no_strings)) = mask_source("src/lib.rs", rs_src) else {
+            panic!("expected Rust source to parse");
+        };
+        let code_lines: Vec<&str> = code_only.lines().collect();
+        let no_str_lines: Vec<&str> = no_strings.lines().collect();
+        assert!(!code_lines[0].contains("#[ignore]"));
+        assert!(code_lines[1].contains("#[ignore]"));
+        assert!(!code_lines[2].contains("#[allow("));
+        assert!(!no_str_lines[0].contains("#[ignore]"));
+        assert!(no_str_lines[2].contains("#[allow("));
     }
 }
