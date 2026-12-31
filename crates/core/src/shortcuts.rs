@@ -191,8 +191,8 @@ where
                 );
             }
 
-            // 4. Swallowed errors (single line fallback; AST handles multi-line)
-            if is_swallowed_error(lang, code_trimmed, prev_raw) {
+            // 4. Swallowed errors (single-line fallback only when AST inspection is unavailable)
+            if masks.is_none() && is_swallowed_error(lang, code_trimmed, prev_raw) {
                 push(
                     "err/swallowed",
                     Severity::Error,
