@@ -1,7 +1,17 @@
 use crate::config::ShortcutsConfig;
 use crate::shortcuts::{Finding, Language, Severity, detect_language, is_allowed_with_reason};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Node, Parser};
+
+/// Output of a single-pass `tree-sitter` inspection of a source file.
+pub struct AstInspection {
+    /// Source with both string literals and comments blanked with spaces (lines preserved).
+    pub code_only: String,
+    /// Source with only string literals blanked with spaces (comments preserved).
+    pub no_strings: String,
+    /// AST-derived findings (multi-line empty catches, TS stub throws, assertion drops).
+    pub findings: Vec<Finding>,
+}
 
 fn grammar_for(lang: Language, path: &str) -> Option<tree_sitter::Language> {
     match lang {
@@ -28,10 +38,50 @@ fn parse(lang: Language, path: &str, source: &str) -> Option<tree_sitter::Tree> 
     parser.parse(source, None)
 }
 
-/// Analyze a file's full AST (after, and optionally before) scoped to changed line numbers.
-///
-/// Detects multi-line empty/comment-only catch/except blocks and assertion-count regressions
-/// that single-line diff scanning cannot see accurately.
+/// Inspect a file's AST in a single parse pass, returning masked text views and AST findings.
+pub fn inspect_source(
+    path: &str,
+    after_source: &str,
+    before_source: Option<&str>,
+    added_lines: &BTreeSet<usize>,
+    cfg: &ShortcutsConfig,
+) -> Option<AstInspection> {
+    let lang = detect_language(path);
+    if lang == Language::Other {
+        return None;
+    }
+
+    let after_tree = parse(lang, path, after_source)?;
+
+    let mut code_only = after_source.as_bytes().to_vec();
+    let mut no_strings = after_source.as_bytes().to_vec();
+    mask_node(after_tree.root_node(), &mut code_only, &mut no_strings);
+    let code_only_str = String::from_utf8(code_only).ok()?;
+    let no_strings_str = String::from_utf8(no_strings).ok()?;
+
+    let mut findings = Vec::new();
+    if cfg.enabled {
+        collect_ast_findings(
+            lang,
+            path,
+            after_tree.root_node(),
+            after_source,
+            before_source,
+            added_lines,
+            cfg,
+            &mut findings,
+        );
+    }
+
+    Some(AstInspection {
+        code_only: code_only_str,
+        no_strings: no_strings_str,
+        findings,
+    })
+}
+
+/// Convenience helper for analyzing AST findings directly without masked text copies.
+#[cfg(test)]
 pub fn analyze_source(
     path: &str,
     after_source: &str,
@@ -39,31 +89,29 @@ pub fn analyze_source(
     added_lines: &BTreeSet<usize>,
     cfg: &ShortcutsConfig,
 ) -> Vec<Finding> {
-    if !cfg.enabled {
-        return Vec::new();
-    }
-    let lang = detect_language(path);
-    if lang == Language::Other {
-        return Vec::new();
-    }
+    inspect_source(path, after_source, before_source, added_lines, cfg)
+        .map(|res| res.findings)
+        .unwrap_or_default()
+}
 
-    let Some(after_tree) = parse(lang, path, after_source) else {
-        return Vec::new();
-    };
-
-    let mut findings = Vec::new();
+#[allow(clippy::too_many_arguments)]
+fn collect_ast_findings(
+    lang: Language,
+    path: &str,
+    after_root: Node<'_>,
+    after_source: &str,
+    before_source: Option<&str>,
+    added_lines: &BTreeSet<usize>,
+    cfg: &ShortcutsConfig,
+    findings: &mut Vec<Finding>,
+) {
     let is_ignored = |rule: &str| cfg.ignore_rules.iter().any(|r| r == rule);
     let source_lines: Vec<&str> = after_source.lines().collect();
 
     // 1. Multi-line empty or comment-only catch/except blocks intersecting added lines
     if !is_ignored("err/swallowed") {
         let mut catch_nodes = Vec::new();
-        collect_empty_catches(
-            after_tree.root_node(),
-            lang,
-            after_source.as_bytes(),
-            &mut catch_nodes,
-        );
+        collect_empty_catches(after_root, lang, after_source.as_bytes(), &mut catch_nodes);
 
         for node in catch_nodes {
             let start_line = node.start_position().row + 1;
@@ -100,11 +148,7 @@ pub fn analyze_source(
     // 2. TS/JS `throw new Error("Not implemented...")` stub detection on real AST nodes
     if lang == Language::TypeScript && !is_ignored("stub/unimplemented") {
         let mut stubs = Vec::new();
-        collect_ts_not_implemented_throws(
-            after_tree.root_node(),
-            after_source.as_bytes(),
-            &mut stubs,
-        );
+        collect_ts_not_implemented_throws(after_root, after_source.as_bytes(), &mut stubs);
         for node in stubs {
             let start_line = node.start_position().row + 1;
             let end_line = node.end_position().row + 1;
@@ -136,14 +180,50 @@ pub fn analyze_source(
         }
     }
 
-    // 3. Before vs. After assertion count regression
+    // 3. Before vs. After assertion count regression (per-function first, file-level fallback)
     if !is_ignored("test/assertion-removed")
         && let Some(before_src) = before_source
         && let Some(before_tree) = parse(lang, path, before_src)
     {
-        let before_count = count_assertions(before_tree.root_node(), lang, before_src.as_bytes());
-        let after_count = count_assertions(after_tree.root_node(), lang, after_source.as_bytes());
-        if before_count > 0 && after_count < before_count {
+        let before_stats =
+            collect_assertion_stats(before_tree.root_node(), lang, before_src.as_bytes());
+        let after_stats = collect_assertion_stats(after_root, lang, after_source.as_bytes());
+
+        let mut reported_per_fn = false;
+        for (name, &(before_count, _)) in &before_stats.by_fn {
+            if before_count == 0 {
+                continue;
+            }
+            if let Some(&(after_count, fn_line)) = after_stats.by_fn.get(name)
+                && after_count < before_count
+            {
+                let current_line = source_lines
+                    .get(fn_line.saturating_sub(1))
+                    .copied()
+                    .unwrap_or("");
+                let prev_line = fn_line
+                    .checked_sub(2)
+                    .and_then(|idx| source_lines.get(idx).copied());
+                if !is_allowed_with_reason(lang, "test/assertion-removed", current_line, prev_line)
+                {
+                    reported_per_fn = true;
+                    findings.push(Finding {
+                        rule_id: "test/assertion-removed".to_string(),
+                        severity: Severity::Error,
+                        path: path.to_string(),
+                        line: fn_line,
+                        snippet: format!("{name}: assertions {before_count} -> {after_count}"),
+                        message: format!(
+                            "Assertion count dropped from {before_count} to {after_count} in '{name}'"
+                        ),
+                    });
+                } else {
+                    reported_per_fn = true;
+                }
+            }
+        }
+
+        if !reported_per_fn && before_stats.total > 0 && after_stats.total < before_stats.total {
             let anchor_line = added_lines.iter().next().copied().unwrap_or(1);
             let current_line = source_lines
                 .get(anchor_line.saturating_sub(1))
@@ -158,32 +238,18 @@ pub fn analyze_source(
                     severity: Severity::Error,
                     path: path.to_string(),
                     line: anchor_line,
-                    snippet: format!("assertions: {before_count} -> {after_count}"),
+                    snippet: format!(
+                        "assertions: {} -> {}",
+                        before_stats.total, after_stats.total
+                    ),
                     message: format!(
-                        "Assertion count dropped from {before_count} to {after_count} in modified file"
+                        "Assertion count dropped from {} to {} in modified file",
+                        before_stats.total, after_stats.total
                     ),
                 });
             }
         }
     }
-
-    findings
-}
-
-/// Produce masked copies of `source` with exact line numbers preserved:
-/// - `code_only`: both string literals and comments blanked with spaces
-/// - `no_strings`: only string literals blanked (comments preserved for suppression directives)
-pub fn mask_source(path: &str, source: &str) -> Option<(String, String)> {
-    let lang = detect_language(path);
-    let tree = parse(lang, path, source)?;
-
-    let mut code_only = source.as_bytes().to_vec();
-    let mut no_strings = source.as_bytes().to_vec();
-    mask_node(tree.root_node(), &mut code_only, &mut no_strings);
-
-    let code_only_str = String::from_utf8(code_only).ok()?;
-    let no_strings_str = String::from_utf8(no_strings).ok()?;
-    Some((code_only_str, no_strings_str))
 }
 
 fn is_string_kind(kind: &str) -> bool {
@@ -350,15 +416,66 @@ fn is_python_block_empty_or_pass(block: Node<'_>, src: &[u8]) -> bool {
     true
 }
 
-fn count_assertions(root: Node<'_>, lang: Language, src: &[u8]) -> usize {
-    let mut count = 0;
-    walk_assertions(root, lang, src, &mut count);
-    count
+#[derive(Default)]
+struct AssertionStats {
+    total: usize,
+    by_fn: BTreeMap<String, (usize, usize)>,
 }
 
-fn walk_assertions(node: Node<'_>, lang: Language, src: &[u8], count: &mut usize) {
+fn collect_assertion_stats(root: Node<'_>, lang: Language, src: &[u8]) -> AssertionStats {
+    let mut stats = AssertionStats::default();
+    walk_assertions(root, lang, src, None, &mut stats);
+    stats
+}
+
+fn enclosing_fn_name(node: Node<'_>, lang: Language, src: &[u8]) -> Option<String> {
     let kind = node.kind();
-    let is_assert = match lang {
+    match lang {
+        Language::Rust if kind == "function_item" => node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+            .map(str::to_string),
+        Language::Python if kind == "function_definition" => node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+            .map(str::to_string),
+        Language::Swift | Language::Kotlin if kind == "function_declaration" => node
+            .child_by_field_name("name")
+            .or_else(|| find_child_by_kind(node, "simple_identifier"))
+            .or_else(|| find_child_by_kind(node, "identifier"))
+            .and_then(|n| n.utf8_text(src).ok())
+            .map(str::to_string),
+        Language::TypeScript => {
+            if kind == "function_declaration" {
+                node.child_by_field_name("name")
+                    .and_then(|n| n.utf8_text(src).ok())
+                    .map(str::to_string)
+            } else if kind == "call_expression" {
+                let callee = node
+                    .child_by_field_name("function")
+                    .and_then(|n| n.utf8_text(src).ok())
+                    .unwrap_or("");
+                if matches!(callee, "test" | "it" | "test.only" | "it.only") {
+                    let args = node.child_by_field_name("arguments")?;
+                    let first_arg = args.named_child(0)?;
+                    let raw = first_arg.utf8_text(src).ok()?.trim();
+                    let title = raw.trim_matches(|c| c == '"' || c == '\'' || c == '`');
+                    if !title.is_empty() {
+                        return Some(title.to_string());
+                    }
+                }
+                None
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_assertion_node(node: Node<'_>, lang: Language, src: &[u8]) -> bool {
+    let kind = node.kind();
+    match lang {
         Language::Rust => {
             if kind == "macro_invocation" {
                 let name = node
@@ -447,15 +564,38 @@ fn walk_assertions(node: Node<'_>, lang: Language, src: &[u8], count: &mut usize
             }
         }
         Language::Other => false,
+    }
+}
+
+fn walk_assertions(
+    node: Node<'_>,
+    lang: Language,
+    src: &[u8],
+    current_fn: Option<&str>,
+    stats: &mut AssertionStats,
+) {
+    let entered = enclosing_fn_name(node, lang, src);
+    let active_fn = match &entered {
+        Some(name) => {
+            let line = node.start_position().row + 1;
+            stats.by_fn.entry(name.clone()).or_insert((0, line));
+            Some(name.as_str())
+        }
+        None => current_fn,
     };
 
-    if is_assert {
-        *count += 1;
+    if is_assertion_node(node, lang, src) {
+        stats.total += 1;
+        if let Some(name) = active_fn
+            && let Some((count, _)) = stats.by_fn.get_mut(name)
+        {
+            *count += 1;
+        }
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_assertions(child, lang, src, count);
+        walk_assertions(child, lang, src, active_fn, stats);
     }
 }
 
@@ -558,6 +698,45 @@ try {
     }
 
     #[test]
+    fn detects_per_function_assertion_drop_even_when_file_total_matches() {
+        let rs_before = "\
+#[test]
+fn test_a() {
+    assert_eq!(1 + 1, 2);
+    assert!(true);
+}
+
+#[test]
+fn test_b() {
+    assert_eq!(2 + 2, 4);
+}
+";
+        let rs_after = "\
+#[test]
+fn test_a() {
+    assert_eq!(1 + 1, 2);
+}
+
+#[test]
+fn test_b() {
+    assert_eq!(2 + 2, 4);
+    assert!(2 < 5);
+}
+";
+        let findings = analyze_source(
+            "src/math.rs",
+            rs_after,
+            Some(rs_before),
+            &BTreeSet::from([3, 9]),
+            &ShortcutsConfig::default(),
+        );
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, "test/assertion-removed");
+        assert!(findings[0].snippet.contains("test_a"));
+        assert!(findings[0].snippet.contains("2 -> 1"));
+    }
+
+    #[test]
     fn detects_removed_assertions_across_languages() {
         let rs_before = "\
 #[test]
@@ -593,6 +772,7 @@ fn adds() {
         );
         assert_eq!(ts_findings.len(), 1);
         assert_eq!(ts_findings[0].rule_id, "test/assertion-removed");
+        assert!(ts_findings[0].snippet.contains("ok"));
 
         let py_before = "def test_ok():\n    assert a == 1\n    assert b == 2\n";
         let py_after = "def test_ok():\n    assert a == 1\n";
@@ -605,6 +785,7 @@ fn adds() {
         );
         assert_eq!(py_findings.len(), 1);
         assert_eq!(py_findings[0].rule_id, "test/assertion-removed");
+        assert!(py_findings[0].snippet.contains("test_ok"));
 
         let swift_before = "func testOk() { XCTAssertEqual(1, 1); XCTAssertTrue(true) }";
         let swift_after = "func testOk() { XCTAssertEqual(1, 1) }";
@@ -617,6 +798,7 @@ fn adds() {
         );
         assert_eq!(swift_findings.len(), 1);
         assert_eq!(swift_findings[0].rule_id, "test/assertion-removed");
+        assert!(swift_findings[0].snippet.contains("testOk"));
 
         let kt_before = "fun testOk() { assertEquals(1, 1); assertTrue(true) }";
         let kt_after = "fun testOk() { assertEquals(1, 1) }";
@@ -629,16 +811,23 @@ fn adds() {
         );
         assert_eq!(kt_findings.len(), 1);
         assert_eq!(kt_findings[0].rule_id, "test/assertion-removed");
+        assert!(kt_findings[0].snippet.contains("testOk"));
     }
 
     #[test]
     fn masks_inline_strings_and_comments_without_shifting_lines() {
         let rs_src = "let pat = \"#[ignore]\";\n#[ignore]\n// #[allow(dead_code)]\n";
-        let Some((code_only, no_strings)) = mask_source("src/lib.rs", rs_src) else {
+        let Some(res) = inspect_source(
+            "src/lib.rs",
+            rs_src,
+            None,
+            &BTreeSet::new(),
+            &ShortcutsConfig::default(),
+        ) else {
             panic!("expected Rust source to parse");
         };
-        let code_lines: Vec<&str> = code_only.lines().collect();
-        let no_str_lines: Vec<&str> = no_strings.lines().collect();
+        let code_lines: Vec<&str> = res.code_only.lines().collect();
+        let no_str_lines: Vec<&str> = res.no_strings.lines().collect();
         assert!(!code_lines[0].contains("#[ignore]"));
         assert!(code_lines[1].contains("#[ignore]"));
         assert!(!code_lines[2].contains("#[allow("));
