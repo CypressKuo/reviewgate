@@ -102,6 +102,43 @@ Across **10 repositories** (**822 files**, **+32,883 / -1,919 lines** total) —
 - **Surface diff-scoped mutation testing** — use `reviewgate adapters` to grab the right mutation testing command for your stack (`xcmutate`, `Mutflow`/`PITest`, `Stryker`, `mutmut`, `cargo mutants --in-diff`) when you want to verify tests actually catch bugs.
 - **Generate PR review summaries in CI** — pipe `--format markdown` directly into a pull request comment with a color-coded Mermaid risk graph.
 
+## Demo: Proof of Detection
+
+A clean pass only matters if the tool actually catches violations. Run [`./demo/run.sh`](demo/run.sh) (also verified in CI) to spin up a temporary git repo across **Swift, Kotlin, TypeScript, Python, and Rust** with intentional violations *and* false-positive guards (strings containing `#[ignore]` / `todo!()`, a properly handled `catch`, and a justified `reviewgate:allow`):
+
+```bash
+DEMO_VERIFY=1 ./demo/run.sh
+```
+
+```text
+reviewgate [BLOCKED]  round 1/2  hash cafb9bb6b798
+  Blocked on round 1/2: 1 out-of-scope, 13 shortcut finding(s), 0 failed check(s).
+
+Files (7 total, +47 -7 | in-scope: 5, adjacent: 1, out-of-scope: 1, high-risk: 5)
+  [HIGH] [out-of-scope] ios/App/Info.plist (+1/-1) (outside declared scope, sensitive or config path)
+  [HIGH] [adjacent    ] tests/BillingTests.swift (+1/-1) (matches adjacent scope pattern, sensitive or config path)
+  ...
+
+Shortcut findings (13)
+  [ERR ] src/billing.swift:8  [err/swallowed] } catch {
+  [WARN] src/billing.swift:22 [type/escape-hatch] let tok = raw as! String
+  [WARN] src/checkout.ts:2    [lint/suppression] // @ts-ignore
+  [ERR ] src/checkout.ts:5    [err/swallowed] } catch (err) {
+  [WARN] src/checkout.ts:10   [stub/unimplemented] throw new Error('Not implemented yet')
+  [ERR ] src/lib.rs:6         [test/skipped] #[ignore]
+  [WARN] src/lib.rs:8         [stub/unimplemented] todo!()
+  [WARN] src/payment.kt:1     [lint/suppression] @Suppress("UNCHECKED_CAST")
+  [WARN] src/payment.kt:3     [type/escape-hatch] val name = user!!
+  [WARN] src/payment.kt:4     [stub/unimplemented] TODO("handle refund flow")
+  [ERR ] src/sync.py:1        [test/skipped] @pytest.mark.skip(reason="flaky")
+  [ERR ] src/sync.py:5        [err/swallowed] except Exception:
+  [ERR ] tests/BillingTests.swift:2 [test/assertion-removed] testRefund: assertions 2 -> 1
+
+PASS: demo proof-of-detection verified (13 true positives, 0 false positives)
+```
+
+Notice `tests/BillingTests.swift` keeps the same file-wide total (`3 -> 3`), yet `reviewgate` still flags `testRefund: assertions 2 -> 1`. See [`demo/README.md`](demo/README.md) for the full breakdown.
+
 ## Usage
 
 ### Install

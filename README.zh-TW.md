@@ -102,6 +102,43 @@ flowchart LR
 - **搭配突變測試確認測試保護力**：透過 `reviewgate adapters` 取得對應語言的 diff 突變測試指令（`xcmutate`、`Mutflow`/`PITest`、`Stryker`、`mutmut`、`cargo mutants --in-diff`）。
 - **接進 CI 留言 PR 摘要**：將 `--format markdown` 直接輸出到 PR 留言或 GitHub Actions Step Summary，附上紅黃綠 Mermaid 風險圖。
 
+## Demo：實際抓得到問題的驗證集
+
+只有「pass」不代表真的有在檢查。repo 內附 [`./demo/run.sh`](demo/run.sh)（CI 也會自動執行），會在暫存 git repo 內比較跨 **Swift、Kotlin、TypeScript、Python、Rust** 的 `before/` 與 `after/`，同時驗證真實違規與誤報防護（字串內的 `#[ignore]` / `todo!()`、有實際處理錯誤的 `catch`，以及附理由的 `reviewgate:allow`）：
+
+```bash
+DEMO_VERIFY=1 ./demo/run.sh
+```
+
+```text
+reviewgate [BLOCKED]  round 1/2  hash cafb9bb6b798
+  Blocked on round 1/2: 1 out-of-scope, 13 shortcut finding(s), 0 failed check(s).
+
+Files (7 total, +47 -7 | in-scope: 5, adjacent: 1, out-of-scope: 1, high-risk: 5)
+  [HIGH] [out-of-scope] ios/App/Info.plist (+1/-1) (outside declared scope, sensitive or config path)
+  [HIGH] [adjacent    ] tests/BillingTests.swift (+1/-1) (matches adjacent scope pattern, sensitive or config path)
+  ...
+
+Shortcut findings (13)
+  [ERR ] src/billing.swift:8  [err/swallowed] } catch {
+  [WARN] src/billing.swift:22 [type/escape-hatch] let tok = raw as! String
+  [WARN] src/checkout.ts:2    [lint/suppression] // @ts-ignore
+  [ERR ] src/checkout.ts:5    [err/swallowed] } catch (err) {
+  [WARN] src/checkout.ts:10   [stub/unimplemented] throw new Error('Not implemented yet')
+  [ERR ] src/lib.rs:6         [test/skipped] #[ignore]
+  [WARN] src/lib.rs:8         [stub/unimplemented] todo!()
+  [WARN] src/payment.kt:1     [lint/suppression] @Suppress("UNCHECKED_CAST")
+  [WARN] src/payment.kt:3     [type/escape-hatch] val name = user!!
+  [WARN] src/payment.kt:4     [stub/unimplemented] TODO("handle refund flow")
+  [ERR ] src/sync.py:1        [test/skipped] @pytest.mark.skip(reason="flaky")
+  [ERR ] src/sync.py:5        [err/swallowed] except Exception:
+  [ERR ] tests/BillingTests.swift:2 [test/assertion-removed] testRefund: assertions 2 -> 1
+
+PASS: demo proof-of-detection verified (13 true positives, 0 false positives)
+```
+
+其中 `tests/BillingTests.swift` 的整檔 assertion 總數維持 `3 -> 3`，但工具仍精準抓出 `testRefund: assertions 2 -> 1`。完整說明見 [`demo/README.md`](demo/README.md)。
+
 ## 使用方式
 
 ### 安裝
