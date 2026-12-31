@@ -1,5 +1,7 @@
 # reviewgate
 
+English | [繁體中文](README.zh-TW.md)
+
 A deterministic, zero-LLM **anti-divergence review gate** CLI written in Rust for AI coding agent workflows (Claude Code, Codex, Cursor, Gemini CLI, Antigravity).
 
 > Born from the [bounded AI cross-review gate workflow](https://cisplatin.me/projects/ensage-tours): stop paying LLM tokens to re-review unchanged diffs, prevent scope creep into unrelated files, enforce a hard round cap, and surface shortcuts/weakened tests before a human reads a single line of diff.
