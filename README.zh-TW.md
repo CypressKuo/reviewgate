@@ -21,7 +21,7 @@ AI coding agent 一次改動數十個檔案時，逐行審 PR 很花時間，而
 3. **範圍三分類與風險排序**：把變更檔案分成 `in-scope`、`adjacent`、`out-of-scope`，同時把敏感或設定類檔案（驗證、金流、schema、`Info.plist`、`*.pbxproj`、`AndroidManifest.xml`、`build.gradle*`、lockfile、CI workflow）排在最前面。大量低風險圖片或影音檔預設會折疊，需要時再加 `--all` 展開。
 4. **`tree-sitter` AST 與捷徑偵測**：針對 Swift、Kotlin、TS/TSX/JS、Python 和 Rust 的新增行檢查下列規則：
    - `test/skipped`：`XCTSkip`、`.disabled(`、`@Ignore`、`@Disabled`、`it.skip(`、`test.skip(`、`@pytest.mark.skip`、`#[ignore]`
-   - `test/assertion-removed`：比對 base git revision 與目前檔案的 AST assertion 數量（`XCTAssert*`/`#expect`/`#require`、`assert*`/`verify`、`expect`/`assert`、`assert`/`self.assert*`/`pytest.raises`、`assert*!`）
+   - `test/assertion-removed`：以測試函式為單位比對 base git revision 與目前檔案的 AST assertion 數量（若整支測試函式被刪除或為頂層 assertion，則退回檔案總數比對；支援 `XCTAssert*`/`#expect`/`#require`、`assert*`/`verify`、`expect`/`assert`、`assert`/`self.assert*`/`pytest.raises`、`assert*!`）
    - `lint/suppression`：`swiftlint:disable`、`@Suppress(`、`@ts-ignore`、`@ts-nocheck`、`eslint-disable`、`biome-ignore`、`# noqa`、`# type: ignore`、`#[allow(`
    - `type/escape-hatch`：Swift `as!` / `try!`、Kotlin `!!`、TS `as any` / `: any`
    - `err/swallowed`：單行與跨行的空 `catch` / `except ...: pass` 或純註解 `catch` 區塊（由 AST 判斷）
@@ -163,6 +163,29 @@ SHORTCUT_FINDINGS:
 - ios/AppUITests/AppScreenshotTests.swift:311 [test/assertion-removed] assertions: 31 -> 30
 ```
 
+### GitHub Action
+
+在 `.github/workflows/reviewgate.yml` 加入以下設定，就能在每個 PR 自動更新同一則 `reviewgate` 摘要留言（含 Mermaid 風險圖）：
+
+```yaml
+name: reviewgate
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  reviewgate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: CypressKuo/reviewgate@v0.2.0
+        with:
+          strict: "false"
+          post_comment: "true"
+```
+
 ### Exit Codes
 
 | Code | Verdict | 意義 |
@@ -213,7 +236,7 @@ ln -s "$(pwd)/skills/reviewgate" ~/.gemini/config/skills/reviewgate
 ## 限制與取捨
 
 - **`git diff` 加上 `--no-renames`**：為了在數百個二進位素材檔的 repo 上把 git 耗時壓低約 5.5 倍，改名檔案會顯示為刪除加新增，不影響 canonical diff hash 與規則檢查。
-- **檔案層級的 assertion 計數**：`test/assertion-removed` 比對的是整個檔案修改前後的 assertion 總數。把 assertion 抽進共用 helper 時可能觸發警告，這時可用 `reviewgate:allow test/assertion-removed -- <reason>` 記錄原因。
+- **函式層級的 assertion 比對**：`test/assertion-removed` 會優先按測試函式名稱比對修改前後的 assertion 數量（遇到刪除整個測試函式或頂層 assertion 時退回檔案總數）。把 assertion 抽進共用 helper 時仍可能觸發警告，這時可用 `reviewgate:allow test/assertion-removed -- <reason>` 記錄原因。
 - **Adapter 偵測深度**：往下掃描最多 2 層子目錄，每個生態系取第一個命中的主要設定檔。
 - **不能取代測試或覆蓋率工具**：`reviewgate` 只負責審查前的快速把關；行為正確性仍要搭配測試套件與 diff 突變測試確認。
 

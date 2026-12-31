@@ -21,7 +21,7 @@ When AI coding agents touch dozens of files in a PR, reviewing everything line b
 3. **3-Way Scope Triage & Risk Sorting** — classifies every changed file as `in-scope`, `adjacent`, or `out-of-scope`, elevates sensitive paths (auth, payments, schemas, `Info.plist`, `*.pbxproj`, `AndroidManifest.xml`, `build.gradle*`, lockfiles, CI workflows), and collapses large batches of low-risk media/asset files by default (use `--all` to expand).
 4. **`tree-sitter` AST & Shortcut Detection** — scans added lines across Swift, Kotlin, TS/TSX/JS, Python, and Rust to flag:
    - `test/skipped` — `XCTSkip`, `.disabled(`, `@Ignore`, `@Disabled`, `it.skip(`, `test.skip(`, `@pytest.mark.skip`, `#[ignore]`
-   - `test/assertion-removed` — AST assertion count dropped compared to the base git revision (`XCTAssert*`/`#expect`/`#require`, `assert*`/`verify`, `expect`/`assert`, `assert`/`self.assert*`/`pytest.raises`, `assert*!`)
+   - `test/assertion-removed` — per-function AST assertion count dropped compared to the base git revision (falling back to file-level totals for deleted test functions or top-level assertions) across `XCTAssert*`/`#expect`/`#require`, `assert*`/`verify`, `expect`/`assert`, `assert`/`self.assert*`/`pytest.raises`, and `assert*!`
    - `lint/suppression` — `swiftlint:disable`, `@Suppress(`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, `biome-ignore`, `# noqa`, `# type: ignore`, `#[allow(`
    - `type/escape-hatch` — Swift `as!` / `try!`, Kotlin `!!`, TS `as any` / `: any`
    - `err/swallowed` — single-line and multi-line empty or comment-only `catch` / `except ...: pass` blocks (AST-backed)
@@ -161,6 +161,29 @@ SHORTCUT_FINDINGS:
 - ios/AppUITests/AppScreenshotTests.swift:311 [test/assertion-removed] assertions: 31 -> 30
 ```
 
+### GitHub Action
+
+Drop this into `.github/workflows/reviewgate.yml` to post and update a single sticky PR summary comment (with Mermaid risk graph):
+
+```yaml
+name: reviewgate
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  reviewgate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: CypressKuo/reviewgate@v0.2.0
+        with:
+          strict: "false"
+          post_comment: "true"
+```
+
 ### Exit Codes
 
 | Code | Verdict | Meaning |
@@ -211,7 +234,7 @@ Practical notes:
 ## Limitations & Trade-offs
 
 - **`--no-renames` in `git diff`**: trades rename detection for a ~5.5× speedup on repos with hundreds of binary assets. Renamed files appear as delete + add while preserving canonical hashing and rule checks.
-- **File-level assertion counting**: `test/assertion-removed` compares total AST assertions per modified file against the base revision; refactoring assertions into a shared helper can trigger a warning (annotate with `reviewgate:allow test/assertion-removed -- <reason>`).
+- **Per-function assertion tracking**: `test/assertion-removed` compares AST assertion counts per named test/function (falling back to file-level totals when a test function is deleted or assertions sit at top level). Refactoring assertions into a shared helper can still trigger a warning; annotate with `reviewgate:allow test/assertion-removed -- <reason>`.
 - **Adapter detection depth**: scans up to 2 subdirectories deep and selects one primary marker per ecosystem.
 - **Not a replacement for tests or coverage**: `reviewgate` is a fast pre-review gate; pair it with real test suites and diff-scoped mutation testing for behavioral confidence.
 
