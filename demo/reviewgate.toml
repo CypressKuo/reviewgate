@@ -1,0 +1,5 @@
+max_rounds = 2
+
+[scope]
+include = ["src/**"]
+adjacent = ["tests/**"]
