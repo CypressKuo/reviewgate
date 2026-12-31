@@ -1,0 +1,38 @@
+# reviewgate configuration (copy to `reviewgate.toml` or run `reviewgate init`)
+
+max_rounds = 2
+fail_on_out_of_scope = false
+fail_on_shortcuts = false
+
+[scope]
+# Files allowed for the current task (In-scope).
+# Leave empty to treat all changed files as In-scope.
+include = []
+# Files that may be touched for context or tests (Adjacent).
+adjacent = ["tests/**", "**/__tests__/**", "*Tests/**", "docs/**"]
+
+[risk]
+# Extra repo-specific high-risk globs (merged with built-in iOS/Android/TS/Python/Rust defaults).
+high = [
+  "src/payments/**",
+  "src/auth/**",
+]
+low = [
+  "docs/**",
+  "**/*.md",
+]
+
+[shortcuts]
+enabled = true
+# Rule IDs to silence globally if needed, e.g. ["type/escape-hatch"]
+ignore_rules = []
+# Paths excluded from shortcut scanning
+ignore_paths = ["**/*.lock", "**/Pods/**", "**/DerivedData/**"]
+
+[adapters]
+# Toggle auto-detection for each ecosystem
+ios = true
+android = true
+typescript = true
+python = true
+rust = true
