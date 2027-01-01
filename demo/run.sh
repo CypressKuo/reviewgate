@@ -33,7 +33,7 @@ cp "${SCRIPT_DIR}/reviewgate.toml" "$TMP_DIR/reviewgate.toml"
 
 # Show the real terminal output against demo/reviewgate.toml (src/** in-scope, tests/** adjacent).
 set +e
-OUTPUT="$("$BIN" --repo "$TMP_DIR" check --base HEAD --strict --dry-run --format terminal 2>&1)"
+OUTPUT="$("$BIN" --repo "$TMP_DIR" check --base HEAD --strict --dry-run --coverage "${SCRIPT_DIR}/evidence/lcov.info" --mutants "${SCRIPT_DIR}/evidence/missed.txt" --min-diff-coverage 80 --format terminal 2>&1)"
 CODE=$?
 set -e
 
@@ -48,6 +48,9 @@ if [ "${DEMO_VERIFY:-0}" = "1" ]; then
     "ios/App/Info.plist" \
     "out-of-scope" \
     "testRefund: assertions 2 -> 1" \
+    "Diff coverage: 2/4 added executable line(s) covered (50.0%)" \
+    "test/diff-uncovered" \
+    "test/mutant-survived" \
     "err/swallowed" \
     "test/skipped" \
     "lint/suppression" \
@@ -70,8 +73,8 @@ if [ "${DEMO_VERIFY:-0}" = "1" ]; then
     fi
   done
 
-  COUNT="$(echo "$OUTPUT" | sed -n 's/^Shortcut findings (\([0-9]*\)).*/\1/p')"
-  test "$COUNT" = "13" || { echo "FAIL: expected exactly 13 shortcut findings, got '${COUNT:-none}'" >&2; exit 1; }
+  COUNT="$(echo "$OUTPUT" | sed -n 's/^Findings (\([0-9]*\)).*/\1/p')"
+  test "$COUNT" = "16" || { echo "FAIL: expected exactly 16 findings, got '${COUNT:-none}'" >&2; exit 1; }
 
-  echo "PASS: demo proof-of-detection verified (13 true positives, 0 false positives)"
+  echo "PASS: demo proof-of-detection verified (16 true positives, 0 false positives)"
 fi

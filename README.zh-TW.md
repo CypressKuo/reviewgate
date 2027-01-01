@@ -26,15 +26,16 @@ AI coding agent 一次改動數十個檔案時，逐行審 PR 很花時間，而
    - `type/escape-hatch`：Swift `as!` / `try!`、Kotlin `!!`、TS `as any` / `: any`
    - `err/swallowed`：單行與跨行的空 `catch` / `except ...: pass` 或純註解 `catch` 區塊（由 AST 判斷）
    - `stub/unimplemented`：`fatalError(`、Kotlin `TODO(`、TS `throw new Error("Not implemented...")`（由 AST 判斷）、Python `raise NotImplementedError`、Rust `todo!()` / `unimplemented!()`
-5. **支援巢狀 monorepo 的生態系 adapter**：自動往下掃描最多 2 層子目錄偵測 Swift/iOS、Kotlin/Android、TS/JS、Python 與 Rust 專案（會跳過 `Pods`、`DerivedData`、`node_modules`、`build`、`target`）。加 `--run-checks` 可在各自子目錄執行原生 lint，也能列出對應的 diff 突變測試指令。
-6. **四種輸出格式**：`terminal`（給人快速掃過）、`markdown`（含 Mermaid 風險圖，可直接貼到 PR 留言）、`json`（給 CI 或腳本串接），以及 `agent`（壓縮後的回饋文字，適合丟回 Claude Code × Codex 迴圈）。
+5. **整合執行期測試證據（`--coverage` / `--mutants`）**：可吃進標準 LCOV 覆蓋率報告（計算新增可執行行的 diff coverage，支援 `--min-diff-coverage` 門檻與 `test/diff-uncovered`）以及突變測試報告（支援 `cargo-mutants` 的 `missed.txt` / `outcomes.json` 與 Stryker JSON，標記 `test/mutant-survived`），直接合併到同一張 30 秒決策單。
+6. **支援巢狀 monorepo 的生態系 adapter**：自動往下掃描最多 2 層子目錄偵測 Swift/iOS、Kotlin/Android、TS/JS、Python 與 Rust 專案（會跳過 `Pods`、`DerivedData`、`node_modules`、`build`、`target`）。加 `--run-checks` 可在各自子目錄執行原生 lint，也能列出對應的 diff 突變測試指令。
+7. **四種輸出格式**：`terminal`（給人快速掃過）、`markdown`（含 Mermaid 風險圖，可直接貼到 PR 留言）、`json`（給 CI 或腳本串接），以及 `agent`（壓縮後的回饋文字，適合丟回 Claude Code × Codex 迴圈）。
 
 ## 它不能做到什麼
 
 回傳 `proceed` 或 `0 findings` 只代表沒有命中 `reviewgate` 的規則，不代表程式碼沒有問題：
 
 - **不能驗證商業邏輯或執行期正確性**：它看不出改動有沒有符合產品需求，也抓不到隱蔽的邏輯 bug。
-- **不能取代測試、覆蓋率或突變測試**：它不會編譯專案、不會跑測試套件，也不會量測實際執行到的行覆蓋率；`reviewgate adapters` 只會列出建議執行的工具指令。
+- **不會自己編譯專案或執行測試**：它不會跑你的測試套件也不會產生覆蓋率，而是吃進既有工具產出的 LCOV（`--coverage`）與突變測試報告（`--mutants`）來判斷風險。
 - **不會自動改 code，也不會呼叫 LLM**：全程離線執行、不用 API key；若要啟動第二個審查模型（如 Claude Code × Codex），需要由你或 agent 端另外觸發。
 - **抓不到語意層級的「假測試」或跨檔案重複實作**：像 `assertTrue(true)` 這類沒有驗證力的 assertion 仍會被算成一個 assertion；在別的檔案重複寫了類似 helper 也不在目前的單檔 diff 檢查範圍內。
 - **不保證零誤報或零漏報**：底層是靜態 `tree-sitter` AST 與規則檢查，不是完整的編譯器或型別檢查器，遇到動態派發、複雜巨集、自訂錯誤處理 wrapper 或少見的測試 API 時可能漏抓或需要以 `reviewgate:allow` 標註例外。
@@ -168,6 +169,9 @@ reviewgate init
 
 # 檢查目前未提交的變更（預設 terminal 格式）
 reviewgate check
+
+# 搭配 LCOV 覆蓋率與突變測試報告，合併檢視 diff 保護力
+reviewgate check --coverage coverage/lcov.info --mutants mutants.out/missed.txt --min-diff-coverage 80
 
 # 指定本次任務範圍，輸出精簡格式給 AI agent（遇違規時 exit 1）
 reviewgate check --base origin/main --scope "ios/App/Profile/**" --format agent --strict

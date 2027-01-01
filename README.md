@@ -26,15 +26,16 @@ When AI coding agents touch dozens of files in a PR, reviewing everything line b
    - `type/escape-hatch` — Swift `as!` / `try!`, Kotlin `!!`, TS `as any` / `: any`
    - `err/swallowed` — single-line and multi-line empty or comment-only `catch` / `except ...: pass` blocks (AST-backed)
    - `stub/unimplemented` — `fatalError(`, Kotlin `TODO(`, TS `throw new Error("Not implemented...")` (AST-backed), Python `raise NotImplementedError`, Rust `todo!()` / `unimplemented!()`
-5. **Monorepo-Aware Ecosystem Adapters** — detects Swift/iOS, Kotlin/Android, TS/JS, Python, and Rust projects up to 2 directories deep (skipping `Pods`, `DerivedData`, `node_modules`, `build`, `target`), optionally runs native lint checks in each project's directory (`--run-checks`), and surfaces recommended diff-scoped mutation testing commands.
-6. **Four Output Formats** — `terminal` (30-second human triage), `markdown` (PR comment with Mermaid risk graph), `json` (CI/tooling packet), and `agent` (compact feedback prompt for Claude Code × Codex loops).
+5. **Runtime Evidence Ingestion (`--coverage` / `--mutants`)** — merges standard LCOV diff coverage (`test/diff-uncovered`, optional `--min-diff-coverage` gate) and surviving mutants (`test/mutant-survived` from `cargo-mutants` `missed.txt`/`outcomes.json` or Stryker JSON) into the exact same decision sheet.
+6. **Monorepo-Aware Ecosystem Adapters** — detects Swift/iOS, Kotlin/Android, TS/JS, Python, and Rust projects up to 2 directories deep (skipping `Pods`, `DerivedData`, `node_modules`, `build`, `target`), optionally runs native lint checks in each project's directory (`--run-checks`), and surfaces recommended diff-scoped mutation testing commands.
+7. **Four Output Formats** — `terminal` (30-second human triage), `markdown` (PR comment with Mermaid risk graph), `json` (CI/tooling packet), and `agent` (compact feedback prompt for Claude Code × Codex loops).
 
 ## What It Does Not Do
 
 A `proceed` verdict or `0 findings` only means none of `reviewgate`'s rules triggered—it is **not** a blanket stamp of approval:
 
 - **Does not verify business logic or runtime correctness** — it cannot tell whether an algorithm matches product requirements or whether a change introduces a subtle logic bug.
-- **Does not replace tests, coverage, or mutation testing** — it does not compile your app, run your test suite, or measure executed line coverage (`reviewgate adapters` only suggests the right tools to run).
+- **Does not execute tests or generate coverage itself** — it does not compile your app or run your test suite; it only ingests LCOV (`--coverage`) and mutation testing reports (`--mutants`) produced by your existing tools.
 - **Does not auto-fix code or invoke LLMs** — it stays offline with zero API keys; running a second reviewer model (e.g. Claude Code × Codex) happens outside the binary.
 - **Does not catch semantic "weak tests" or cross-file duplication** — a test that always passes (e.g. `assertTrue(true)`) still counts as an assertion, and a helper re-implemented in another file is outside its single-file diff scope.
 - **Does not guarantee zero false positives or zero misses** — it uses static `tree-sitter` AST patterns rather than a full compiler or type checker, so dynamic dispatch, macros, custom test wrappers, and unusual framework APIs may slip past it.
@@ -166,6 +167,9 @@ reviewgate init
 
 # Check uncommitted changes against HEAD (default: terminal format)
 reviewgate check
+
+# Check uncommitted changes with runtime diff coverage & mutation evidence
+reviewgate check --coverage coverage/lcov.info --mutants mutants.out/missed.txt --min-diff-coverage 80
 
 # Enforce a task scope and feed compact output back to an AI agent
 reviewgate check --base origin/main --scope "ios/App/Profile/**" --format agent --strict

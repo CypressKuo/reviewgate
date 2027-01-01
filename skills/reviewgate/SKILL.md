@@ -9,9 +9,9 @@ Run the deterministic `reviewgate` CLI before any manual or cross-model review s
 
 1. **Run the gate**
    ```bash
-   reviewgate check --format agent [--base <ref>] [--scope "<glob>"] [--run-checks] [--strict]
+   reviewgate check --format agent [--base <ref>] [--scope "<glob>"] [--coverage <lcov.info>] [--mutants <report>] [--min-diff-coverage <pct>] [--run-checks] [--strict]
    ```
-   Pass `--scope` whenever the task defines target paths, `--base origin/main` for PR diffs, and `--run-checks` when lint verification is requested. If `reviewgate` is missing from `PATH`, run `cargo install --path <reviewgate-repo>/crates/cli` or report the missing binary.
+   Pass `--scope` whenever the task defines target paths, `--base origin/main` for PR diffs, `--coverage` / `--mutants` when LCOV or mutation reports already exist in the repo, and `--run-checks` when lint verification is requested. If `reviewgate` is missing from `PATH`, run `cargo install --path <reviewgate-repo>/crates/cli` or report the missing binary.
 
 2. **Branch on the verdict and exit code**
    - **`skip` (exit `0`)** — Report that the diff hash is unchanged and stop; spend no review round.

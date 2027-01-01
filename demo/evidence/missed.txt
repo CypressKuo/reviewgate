@@ -1,0 +1,1 @@
+src/billing.swift:6:5: replace charge(amount) guard > with >=
