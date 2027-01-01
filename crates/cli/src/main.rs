@@ -71,6 +71,18 @@ enum Commands {
         /// Show all low-risk and media/asset files in terminal output
         #[arg(long)]
         all: bool,
+
+        /// Path to an LCOV coverage file (e.g. coverage/lcov.info) to compute diff coverage
+        #[arg(long)]
+        coverage: Option<PathBuf>,
+
+        /// Path to a mutation testing report (cargo-mutants missed.txt/outcomes.json or Stryker JSON)
+        #[arg(long)]
+        mutants: Option<PathBuf>,
+
+        /// Fail (exit 1) if executable diff coverage falls below this percentage (0-100)
+        #[arg(long)]
+        min_diff_coverage: Option<f64>,
     },
 
     /// Create a starter reviewgate.toml in the repository root
@@ -128,6 +140,9 @@ fn run() -> Result<u8> {
             run_checks,
             strict,
             all,
+            coverage,
+            mutants,
+            min_diff_coverage,
         } => {
             let config = Config::load(&cli.repo, cli.config.as_deref())?;
             let report = evaluate(
@@ -142,6 +157,9 @@ fn run() -> Result<u8> {
                     dry_run,
                     run_checks,
                     strict,
+                    coverage_file: coverage,
+                    mutants_file: mutants,
+                    min_diff_coverage,
                 },
             )?;
 

@@ -1,4 +1,5 @@
 use reviewgate_core::adapters::EcosystemAdapter;
+use reviewgate_core::evidence::format_line_ranges;
 use reviewgate_core::report::{GateReport, Verdict};
 use reviewgate_core::shortcuts::Severity;
 use reviewgate_core::triage::{Risk, Scope};
@@ -74,11 +75,25 @@ pub fn render_terminal(report: &GateReport, show_all: bool) -> String {
         }
     }
 
-    if !report.findings.is_empty() {
+    if let Some(cov) = &report.diff_coverage {
         out.push_str(&format!(
-            "\nShortcut findings ({})\n",
-            report.findings.len()
+            "\nDiff coverage: {}/{} added executable line(s) covered ({:.1}%)\n",
+            cov.covered_lines, cov.executable_lines, cov.percent
         ));
+        for f in cov.files.iter().filter(|f| !f.uncovered_lines.is_empty()) {
+            out.push_str(&format!(
+                "  [UNCOV] {} ({}/{}, {:.1}%): {}\n",
+                f.path,
+                f.covered_lines,
+                f.executable_lines,
+                f.percent,
+                format_line_ranges(&f.uncovered_lines)
+            ));
+        }
+    }
+
+    if !report.findings.is_empty() {
+        out.push_str(&format!("\nFindings ({})\n", report.findings.len()));
         for finding in &report.findings {
             let sev = match finding.severity {
                 Severity::Error => "ERR ",
@@ -194,8 +209,15 @@ pub fn render_agent(report: &GateReport) -> String {
         }
     }
 
+    if let Some(cov) = &report.diff_coverage {
+        out.push_str(&format!(
+            "DIFF_COVERAGE={:.1}% ({}/{})\n",
+            cov.percent, cov.covered_lines, cov.executable_lines
+        ));
+    }
+
     if !report.findings.is_empty() {
-        out.push_str("SHORTCUT_FINDINGS:\n");
+        out.push_str("FINDINGS:\n");
         for f in &report.findings {
             out.push_str(&format!(
                 "- {}:{} [{}] {}\n",
@@ -233,10 +255,17 @@ pub fn render_markdown(report: &GateReport) -> String {
 
     if !report.files.is_empty() {
         out.push_str(&format!(
-            "| Metric | Count |\n|---|---|\n| In-scope | {in_s} |\n| Adjacent | {adj} |\n| Out-of-scope | {oos} |\n| High-risk files | {} |\n| Shortcut findings | {} |\n\n",
+            "| Metric | Count |\n|---|---|\n| In-scope | {in_s} |\n| Adjacent | {adj} |\n| Out-of-scope | {oos} |\n| High-risk files | {} |\n| Findings | {} |\n",
             report.high_risk_count(),
             report.findings.len()
         ));
+        if let Some(cov) = &report.diff_coverage {
+            out.push_str(&format!(
+                "| Diff coverage | {}/{} ({:.1}%) |\n",
+                cov.covered_lines, cov.executable_lines, cov.percent
+            ));
+        }
+        out.push('\n');
 
         out.push_str("```mermaid\nflowchart LR\n");
         out.push_str("  classDef high fill:#f8d7da,stroke:#dc3545,stroke-width:2px;\n");
@@ -256,7 +285,7 @@ pub fn render_markdown(report: &GateReport) -> String {
     }
 
     if !report.findings.is_empty() {
-        out.push_str("#### Shortcut findings\n\n");
+        out.push_str("#### Findings\n\n");
         for f in &report.findings {
             out.push_str(&format!(
                 "- `{}:{}` **`{}`** — {} (`{}`)\n",

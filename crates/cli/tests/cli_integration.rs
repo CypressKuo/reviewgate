@@ -196,3 +196,67 @@ fn staged_mode_inspects_git_index_blob_not_unstaged_worktree()
 
     Ok(())
 }
+
+#[test]
+fn coverage_and_mutants_block_when_below_threshold() -> Result<(), Box<dyn std::error::Error>> {
+    let tmp = tempfile::tempdir()?;
+    let run_git = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+        let status = std::process::Command::new("git")
+            .current_dir(tmp.path())
+            .args(args)
+            .status()?;
+        assert!(status.success(), "git {args:?} failed");
+        Ok(())
+    };
+
+    run_git(&["init", "-b", "main"])?;
+    run_git(&["config", "user.email", "test@example.com"])?;
+    run_git(&["config", "user.name", "Test"])?;
+
+    let src = tmp.path().join("src/price.rs");
+    std::fs::create_dir_all(tmp.path().join("src"))?;
+    std::fs::write(&src, "pub fn fee(x: i64) -> i64 { x }\n")?;
+    run_git(&["add", "."])?;
+    run_git(&["commit", "-m", "init"])?;
+
+    std::fs::write(
+        &src,
+        "pub fn fee(x: i64) -> i64 {\n    if x > 100 {\n        return x / 10;\n    }\n    0\n}\n",
+    )?;
+
+    let lcov = tmp.path().join("lcov.info");
+    std::fs::write(
+        &lcov,
+        "TN:\nSF:src/price.rs\nDA:2,1\nDA:3,0\nDA:5,1\nend_of_record\n",
+    )?;
+
+    let missed = tmp.path().join("missed.txt");
+    std::fs::write(&missed, "src/price.rs:2:8: replace > with >= in fee\n")?;
+
+    let mut cmd = Command::cargo_bin("reviewgate")?;
+    cmd.args([
+        "--repo",
+        tmp.path().to_str().unwrap_or("."),
+        "check",
+        "--base",
+        "HEAD",
+        "--dry-run",
+        "--coverage",
+        lcov.to_str().unwrap_or(""),
+        "--mutants",
+        missed.to_str().unwrap_or(""),
+        "--min-diff-coverage",
+        "80",
+        "--format",
+        "terminal",
+    ]);
+    cmd.assert()
+        .code(1)
+        .stdout(predicate::str::contains("[BLOCKED]"))
+        .stdout(predicate::str::contains("Diff coverage: 2/3"))
+        .stdout(predicate::str::contains("test/diff-uncovered"))
+        .stdout(predicate::str::contains("test/mutant-survived"))
+        .stdout(predicate::str::contains("replace > with >= in fee"));
+
+    Ok(())
+}
