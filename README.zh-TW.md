@@ -155,7 +155,7 @@ PASS: demo proof-of-detection verified (13 true positives, 0 false positives)
 
 ### 安裝
 
-可以直接到 [GitHub Releases (`v0.1.0`)](https://github.com/CypressKuo/reviewgate/releases/tag/v0.1.0) 下載 Linux（x86_64）、macOS（arm64 / x86_64）或 Windows（x86_64）的預編譯封裝（附 `.sha256` 校驗檔），或是從原始碼編譯：
+可以直接到 [GitHub Releases (`v0.3.0`)](https://github.com/CypressKuo/reviewgate/releases/tag/v0.3.0) 下載 Linux（x86_64）、macOS（arm64 / x86_64）或 Windows（x86_64）的預編譯封裝（附 `.sha256` 校驗檔），或是從原始碼編譯：
 
 ```bash
 cargo install --path crates/cli
@@ -232,7 +232,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: CypressKuo/reviewgate@v0.2.0
+      - uses: CypressKuo/reviewgate@v0.3.0
         with:
           strict: "false"
           post_comment: "true"

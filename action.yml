@@ -6,9 +6,9 @@ branding:
 
 inputs:
   version:
-    description: "Release tag to download (e.g. v0.2.0)"
+    description: "Release tag to download (e.g. v0.3.0)"
     required: false
-    default: "v0.2.0"
+    default: "v0.3.0"
   base:
     description: "Git base ref to diff against (defaults to PR base ref or HEAD~1)"
     required: false

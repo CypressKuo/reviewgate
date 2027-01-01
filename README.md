@@ -230,7 +230,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: CypressKuo/reviewgate@v0.2.0
+      - uses: CypressKuo/reviewgate@v0.3.0
         with:
           strict: "false"
           post_comment: "true"
