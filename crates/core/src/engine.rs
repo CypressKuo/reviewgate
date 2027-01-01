@@ -5,6 +5,7 @@ use crate::diff::{
     DiffError, FileDiff, FileStatus, parse_unified_diff, read_diff_file, read_git_diff,
     read_git_show,
 };
+use crate::evidence::{EvidenceError, coverage_findings, load_diff_coverage, load_mutants};
 use crate::report::{GateReport, Verdict};
 use crate::shortcuts::{
     Finding, Language, ShortcutError, detect_language, scan_shortcuts_with_masks,
@@ -25,6 +26,8 @@ pub enum GateError {
     Triage(#[from] TriageError),
     #[error(transparent)]
     Shortcut(#[from] ShortcutError),
+    #[error(transparent)]
+    Evidence(#[from] EvidenceError),
 }
 
 #[derive(Debug, Default)]
@@ -37,6 +40,9 @@ pub struct EvaluateOptions {
     pub dry_run: bool,
     pub run_checks: bool,
     pub strict: bool,
+    pub coverage_file: Option<PathBuf>,
+    pub mutants_file: Option<PathBuf>,
+    pub min_diff_coverage: Option<f64>,
 }
 
 pub fn evaluate(
@@ -65,6 +71,7 @@ pub fn evaluate(
             total_removed: 0,
             files: Vec::new(),
             findings: Vec::new(),
+            diff_coverage: None,
             adapters,
             check_results: Vec::new(),
         });
@@ -84,6 +91,7 @@ pub fn evaluate(
             total_removed: diff.total_removed,
             files: Vec::new(),
             findings: Vec::new(),
+            diff_coverage: None,
             adapters,
             check_results: Vec::new(),
         });
@@ -95,7 +103,7 @@ pub fn evaluate(
     }
 
     let files = triage_files(&diff.files, &scope_cfg, &config.risk)?;
-    let findings = collect_findings(
+    let mut findings = collect_findings(
         repo_root,
         &diff.files,
         base_ref,
@@ -103,6 +111,30 @@ pub fn evaluate(
         opts.diff_file.is_some(),
         &config.shortcuts,
     )?;
+
+    let diff_coverage = match &opts.coverage_file {
+        Some(path) => {
+            let cov = load_diff_coverage(path, repo_root, &diff.files)?;
+            findings.extend(coverage_findings(&cov, opts.min_diff_coverage));
+            Some(cov)
+        }
+        None => None,
+    };
+
+    if let Some(mutants_path) = &opts.mutants_file {
+        findings.extend(load_mutants(mutants_path, repo_root, &diff.files)?);
+    }
+
+    findings.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+
+    let coverage_failed = match (&diff_coverage, opts.min_diff_coverage) {
+        (Some(cov), Some(min)) => cov.executable_lines > 0 && cov.percent < min,
+        _ => false,
+    };
+    let mutant_count = findings
+        .iter()
+        .filter(|f| f.rule_id == "test/mutant-survived")
+        .count();
     let check_results = if opts.run_checks {
         run_adapter_lints(repo_root, &adapters)
     } else {
@@ -133,20 +165,27 @@ pub fn evaluate(
     } else if (fail_oos && out_of_scope_count > 0)
         || (fail_shortcuts && !findings.is_empty())
         || failed_checks > 0
+        || coverage_failed
+        || (fail_shortcuts && mutant_count > 0)
     {
         (
             Verdict::Blocked,
             format!(
-                "Blocked on round {next_round}/{}: {out_of_scope_count} out-of-scope, {} shortcut finding(s), {failed_checks} failed check(s).",
+                "Blocked on round {next_round}/{}: {out_of_scope_count} out-of-scope, {} finding(s), {failed_checks} failed check(s){}.",
                 config.max_rounds,
-                findings.len()
+                findings.len(),
+                if coverage_failed {
+                    ", diff coverage below threshold"
+                } else {
+                    ""
+                }
             ),
         )
     } else {
         (
             Verdict::Proceed,
             format!(
-                "Proceed to bounded cross-review (round {next_round}/{}) — {} file(s), {} shortcut finding(s), {out_of_scope_count} out-of-scope.",
+                "Proceed to bounded cross-review (round {next_round}/{}) — {} file(s), {} finding(s), {out_of_scope_count} out-of-scope.",
                 config.max_rounds,
                 files.len(),
                 findings.len()
@@ -178,6 +217,7 @@ pub fn evaluate(
         total_removed: diff.total_removed,
         files,
         findings,
+        diff_coverage,
         adapters,
         check_results,
     })

@@ -1,4 +1,5 @@
 use crate::adapters::EcosystemAdapter;
+use crate::evidence::DiffCoverageReport;
 use crate::shortcuts::Finding;
 use crate::triage::TriagedFile;
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,8 @@ pub struct GateReport {
     pub total_removed: usize,
     pub files: Vec<TriagedFile>,
     pub findings: Vec<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_coverage: Option<DiffCoverageReport>,
     pub adapters: Vec<EcosystemAdapter>,
     pub check_results: Vec<CheckResult>,
 }
